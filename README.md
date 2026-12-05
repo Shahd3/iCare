@@ -1,15 +1,39 @@
+<div align="center">
+
+<img src="assets/icons/ios-light.png" width="110" alt="iCare app icon" />
+
 # iCare
 
-A medication reminder app (Expo / React Native) with a small FastAPI backend.
+**Your gentle medication companion.**
+Reminders that learn your routine, a medicine label scanner, and friendly answers when you need them.
 
-- **Reminders**: weekly notifications with a "Mark as taken" button, and a
-  Today screen with your progress, the next dose and the day's schedule.
-- **Your rhythm**: learns when you actually take each medicine, shows your
-  daily activity and streak, and offers to move a reminder to a better time.
-- **Label scanner**: photograph a box; the API reads the brand name and looks up
-  its label on openFDA.
-- **Nearby pharmacies** from OpenStreetMap.
-- **Ask iCare**: a symptom guide in a chat (educational only, not a diagnosis).
+![Expo SDK 54](https://img.shields.io/badge/Expo-SDK%2054-1D3348?logo=expo&logoColor=white)
+![React Native](https://img.shields.io/badge/React%20Native-4F7B9C?logo=react&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-7DB096?logo=fastapi&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Android-F2CE78)
+![Tests](https://img.shields.io/badge/tests-Jest%20%2B%20pytest-EC9784)
+
+<img src="docs/screenshots/welcome.png" width="200" alt="Welcome screen" />&nbsp;
+<img src="docs/screenshots/today.png" width="200" alt="Today screen" />&nbsp;
+<img src="docs/screenshots/rhythm.png" width="200" alt="Your rhythm screen" />
+
+<img src="docs/screenshots/add.png" width="200" alt="Add medication screen" />&nbsp;
+<img src="docs/screenshots/ask.png" width="200" alt="Ask iCare chat" />&nbsp;
+<img src="docs/screenshots/nearby.png" width="200" alt="Nearby pharmacies" />
+
+</div>
+
+## Features
+
+| | Feature | What it does |
+| :---: | --- | --- |
+| 🔔 | **Reminders** | Weekly notifications with a "Mark as taken" button, and a Today screen with your progress, the next dose and the day's schedule. |
+| 📈 | **Your rhythm** | Learns when you actually take each medicine, shows your daily activity and streak, and offers to move a reminder to a better time. |
+| 📷 | **Label scanner** | Photograph a box: the API reads the brand name and looks up its label on openFDA. |
+| 📍 | **Nearby pharmacies** | Pharmacies around you, from OpenStreetMap. |
+| 💬 | **Ask iCare** | A symptom guide in a chat (educational only, not a diagnosis). |
+
+**Built with:** Expo / React Native app · FastAPI backend · a YOLO brand detector for the scanner · a small bandit model for time suggestions · a symptom classifier for Ask iCare. The UI follows a custom Figma design (Care Blue, Cream and Butter, Fredoka + Nunito).
 
 ## Run it
 
