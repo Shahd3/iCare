@@ -1,19 +1,28 @@
+// Talks to the OS notification system and nothing else. It doesn't know how
+// reminders are stored: App.js passes in what to do when "Taken" is pressed.
+
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { markReminderTakenById } from "./ReminderService";
+import { expoWeekday, localDateKey } from "../lib/time";
+
+export const CHANNEL_ID = "reminders";
+export const CATEGORY_ID = "medication-reminder";
+export const ACTION_TAKEN = "TAKEN";
 
 Notifications.setNotificationHandler({
- handleNotification: async () => ({
-    shouldShowAlert: true,   
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
     shouldPlaySound: true,
-    shouldSetBadge: true,
+    shouldSetBadge: false,
   }),
 });
 
-//initialize the notification 
+// Creates the Android channel and the "Taken" button, then asks for
+// permission. Returns true when notifications are allowed.
 export async function initNotifications() {
   if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("reminders", {
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
       name: "Medication reminders",
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
@@ -21,107 +30,56 @@ export async function initNotifications() {
     });
   }
 
-  //getting premisiion
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
+  // opensAppToForeground stays true: with false, a press made while the app
+  // is fully closed never reaches our listener and the dose would be lost.
+  await Notifications.setNotificationCategoryAsync(CATEGORY_ID, [
+    {
+      identifier: ACTION_TAKEN,
+      buttonTitle: "Mark as taken",
+      options: { opensAppToForeground: true },
+    },
+  ]);
 
-  if (existingStatus !== "granted") {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-
-  if (finalStatus !== "granted") {
+  const { status: existing } = await Notifications.getPermissionsAsync();
+  if (existing === "granted") return true;
+  const { status } = await Notifications.requestPermissionsAsync();
+  if (status !== "granted") {
     console.warn("Notifications permission not granted");
     return false;
   }
-
   return true;
 }
 
-const DAY_NAME_TO_JS_INDEX = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
-
-
-function getNextOccurrence(dayName, hour, minute, weekOffset = 0) {
-  const targetDow = DAY_NAME_TO_JS_INDEX[dayName];
-  if (targetDow == null) throw new Error(`Invalid dayName: ${dayName}`);
-
-  const now = new Date();
-  const date = new Date(now);
-
-  const currentDow = now.getDay(); 
-  let deltaDays = (targetDow - currentDow + 7) % 7; //how many days to add
-
-  // base date for this weekday
-  date.setDate(now.getDate() + deltaDays + weekOffset * 7);
-  date.setHours(hour, minute, 0, 0);
-
-  // ensure correct date (future)
-  if (date <= now) {
-    date.setDate(date.getDate() + 7);
-  }
-
-  return date;
-}
-
+// One repeating weekly notification per selected day. Repeating triggers
+// never run out and stay well under iOS's limit of 64 pending notifications.
 export async function scheduleReminderNotifications(reminder) {
-  const { id, name, dosage, hour, minute, days } = reminder;
-  const notificationIds = [];
-
-  for (const dayName of days) {
-    for (let weekOffset = 0; weekOffset < 10; weekOffset++) {
-      const triggerDate = getNextOccurrence(dayName, hour, minute, weekOffset);
-
-      const notifId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: name || "Medication reminder",
-          body: dosage ? `${dosage} · Tap when taken` : "Tap when taken",
-          data: {
-            reminderId: id,
-            dayName,
-          },
-        },
-        trigger: triggerDate, 
-      });
-
-      notificationIds.push(notifId);
-    }
+  const { id, medName, dosage, hour, minute, days, withFood } = reminder;
+  const base = dosage ? `Time for ${dosage}` : "Time for your medication";
+  const body = withFood ? `${base}. Have something to eat first.` : base;
+  const ids = [];
+  for (const day of days) {
+    const notifId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: medName || "Medication reminder",
+        body,
+        data: { reminderId: id },
+        categoryIdentifier: CATEGORY_ID,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+        weekday: expoWeekday(day),
+        hour,
+        minute,
+        channelId: CHANNEL_ID,
+      },
+    });
+    ids.push(notifId);
   }
-
-  return notificationIds; 
+  return ids;
 }
 
-//mark taken when taped
-export function registerNotificationTapListener() {
-  const sub = Notifications.addNotificationResponseReceivedListener(
-    async (response) => {
-      try {
-        const data = response.notification.request.content.data;
-        const reminderId = data?.reminderId;
-        if (!reminderId) return;
-
-        await markReminderTakenById(reminderId);
-      } catch (e) {
-        console.warn("Failed to handle notification tap:", e);
-      }
-    }
-  );
-  return sub;
-}
-
-
-//cancel 
 export async function cancelReminderNotifications(reminder) {
-  if (!reminder?.notificationIds) return;
-
-  for (const notifId of reminder.notificationIds) {
+  for (const notifId of reminder?.notificationIds ?? []) {
     try {
       await Notifications.cancelScheduledNotificationAsync(notifId);
     } catch (e) {
@@ -130,3 +88,46 @@ export async function cancelReminderNotifications(reminder) {
   }
 }
 
+export async function rescheduleReminderNotifications(reminder) {
+  await cancelReminderNotifications(reminder);
+  return scheduleReminderNotifications(reminder);
+}
+
+// Turns a notification response into what the app should do with it.
+// Only the "Mark as taken" button records a dose; a plain tap just opens
+// the app, because people open a reminder to read it, not to confirm it.
+// The dose is recorded for the day the notification was delivered.
+export function parseNotificationResponse(response) {
+  const notification = response?.notification;
+  const reminderId = notification?.request?.content?.data?.reminderId;
+  if (!reminderId) return null;
+  const deliveredAt = notification.date ? new Date(notification.date) : new Date();
+  return {
+    reminderId,
+    dateKey: localDateKey(deliveredAt),
+    taken: response.actionIdentifier === ACTION_TAKEN,
+  };
+}
+
+// Calls onTaken(reminderId, dateKey) for every "Mark as taken" press,
+// including the one that launched the app from a closed state.
+export function registerNotificationResponseHandler(onTaken) {
+  const handle = async (response) => {
+    const parsed = parseNotificationResponse(response);
+    if (!parsed?.taken) return;
+    try {
+      await onTaken(parsed.reminderId, parsed.dateKey);
+      // Forget it, so reopening the app later doesn't replay the press
+      // (for example after the user unticked the dose on the dashboard).
+      await Notifications.clearLastNotificationResponseAsync();
+    } catch (e) {
+      console.warn("Failed to record dose from notification:", e);
+    }
+  };
+
+  Notifications.getLastNotificationResponseAsync()
+    .then((last) => last && handle(last))
+    .catch(() => {});
+
+  return Notifications.addNotificationResponseReceivedListener(handle);
+}

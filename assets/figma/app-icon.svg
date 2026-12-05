@@ -1,0 +1,25 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="App icon" filter="url(#filter0_d_0_37)">
+<g clip-path="url(#clip0_0_37)">
+<path id="Vector" d="M75.6 14H44.4C33.1334 14 24 23.1334 24 34.4V65.6C24 76.8666 33.1334 86 44.4 86H75.6C86.8666 86 96 76.8666 96 65.6V34.4C96 23.1334 86.8666 14 75.6 14Z" fill="#F4EEDD"/>
+<path id="Vector_2" d="M60 69.8C60 69.8 39 57.2 39 42.2C39 35.3 44.1 30.2 50.7 30.2C54.9 30.2 58.08 32.36 60 35.6C61.92 32.36 65.1 30.2 69.3 30.2C75.9 30.2 81 35.3 81 42.2C81 57.2 60 69.8 60 69.8Z" fill="#4F7B9C"/>
+<path id="Vector_3" d="M60 48.2V39.8" stroke-width="3.6" stroke-linecap="round" stroke="#F4EEDD"/>
+<path id="Vector_4" d="M60 48.2L66.6 51.8" stroke-width="3.6" stroke-linecap="round" stroke="#F4EEDD"/>
+<path id="Vector_5" d="M60 51.2C61.6569 51.2 63 49.8569 63 48.2C63 46.5431 61.6569 45.2 60 45.2C58.3431 45.2 57 46.5431 57 48.2C57 49.8569 58.3431 51.2 60 51.2Z" fill="#F2CE78"/>
+</g>
+</g>
+<defs>
+<filter id="filter0_d_0_37" x="0" y="0" width="120" height="120" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="10"/>
+<feGaussianBlur stdDeviation="12"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0.08 0 0 0 0 0.18 0 0 0 0 0.28 0 0 0 0.2 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_37"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_37" result="shape"/>
+</filter>
+<clipPath id="clip0_0_37">
+<rect width="72" height="72" fill="white" transform="translate(24 14)"/>
+</clipPath>
+</defs>
+</svg>
