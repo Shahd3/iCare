@@ -1,76 +1,113 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { applyTaken as banditApplyTaken } from "../RL/bandit";
+// Use cases for reminders. Screens call these; each one keeps storage,
+// notifications and the time-learning model in step with each other.
 
-// generate date in a format
-export const todayKey = () => {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-};
+import {
+  buildReminder,
+  hasTakenOn,
+  needsReschedule,
+  reminderId,
+  SCHEDULE_VERSION,
+  withTaken,
+  withTime,
+  withoutTaken,
+} from "../domain/reminder";
+import { localDateKey, minutesToHourMinute, parseTime12h } from "../lib/time";
+import { applyTaken, resetLearning } from "../RL/bandit";
+import {
+  cancelReminderNotifications,
+  rescheduleReminderNotifications,
+  scheduleReminderNotifications,
+} from "./NotificationService";
+import {
+  loadReminders,
+  removeReminder,
+  updateReminder,
+  upsertReminder,
+} from "../storage/reminders";
 
-export function hasTakenToday(reminder) {
-  const key = todayKey();
-  return Array.isArray(reminder.history) &&
-         reminder.history.some((h) => h?.date === key);
+// Validates the form input, schedules notifications and saves.
+// Throws an Error with a `validation` array when the input is incomplete.
+export async function createReminder(input, { now = new Date() } = {}) {
+  const reminder = buildReminder(input, { now });
+  const notificationIds = await scheduleReminderNotifications(reminder);
+  const saved = { ...reminder, notificationIds, scheduleVersion: SCHEDULE_VERSION };
+  try {
+    await upsertReminder(saved);
+  } catch (e) {
+    // Don't leave notifications behind for a reminder that was never saved.
+    await cancelReminderNotifications(saved);
+    throw e;
+  }
+  return saved;
 }
 
-// main function
-export async function markReminderTakenById(reminderIdOrName) {
-  const stored = await AsyncStorage.getItem("reminders");
-  const list = stored ? JSON.parse(stored) : [];
+export async function deleteReminder(id) {
+  const list = await loadReminders();
+  const reminder = list.find((r) => reminderId(r) === id);
+  if (reminder) await cancelReminderNotifications(reminder);
+  await resetLearning(id);
+  return removeReminder(id);
+}
 
-  const idx = list.findIndex(
-    (x) => (x.id ?? x.medName) === reminderIdOrName
-  );
-  if (idx === -1) {
-    return { reminders: list, changed: false };
-  }
-
-  const reminder = list[idx];
-  if (!Array.isArray(reminder.history)) reminder.history = [];
-
-  const key = todayKey();
-  const already = reminder.history.some((h) => h?.date === key);
-
-  
-  if (already) {
-    reminder.history = reminder.history.filter((h) => h?.date !== key);
-    list[idx] = reminder;
-    await AsyncStorage.setItem("reminders", JSON.stringify(list));
-    return { reminders: list, changed: true, toggledOff: true };
-  }
-
-  
-  reminder.history.push({
-    date: key,
-    ts: Date.now(),
-    scheduled: reminder.time || "--:--",
-    offset: reminder.currentOffsetMin ?? 0,
-    reward: null,
+// Records a dose. Idempotent: taking it again on the same day changes
+// nothing. Only a dose taken today teaches the time-learning model, since
+// the time of a late confirmation says nothing about when it was taken.
+export async function markTaken(id, dateKey = localDateKey(), now = new Date()) {
+  return updateReminder(id, async (r) => {
+    if (hasTakenOn(r, dateKey)) return r;
+    if (dateKey !== localDateKey(now)) return withTaken(r, dateKey, { ts: now.getTime() });
+    const { reward, suggested, offset } = await applyTaken(r, now);
+    return withTaken(r, dateKey, { ts: now.getTime(), scheduled: suggested, offset, reward });
   });
+}
 
-  // call RL bandit
-  const { reward, suggested, offset } = await banditApplyTaken(reminder);
+export async function unmarkTaken(id, dateKey = localDateKey()) {
+  return updateReminder(id, (r) => (hasTakenOn(r, dateKey) ? withoutTaken(r, dateKey) : r));
+}
 
-  // update today's record with RL info
-  const rec = reminder.history.find((e) => e?.date === key);
-  if (rec) {
-    rec.scheduled = suggested ?? (reminder.time || "--:--");
-    rec.offset = offset ?? 0;
-    rec.reward = reward ?? 0;
+// The dashboard checkbox.
+export async function toggleTakenToday(id, now = new Date()) {
+  const dateKey = localDateKey(now);
+  const reminder = (await loadReminders()).find((r) => reminderId(r) === id);
+  if (!reminder) return { reminders: await loadReminders(), reminder: null, changed: false };
+  return hasTakenOn(reminder, dateKey) ? unmarkTaken(id, dateKey) : markTaken(id, dateKey, now);
+}
+
+// Moves the reminder to a new time (e.g. "08:40 PM") and moves its
+// notifications with it, then starts learning afresh from the new time.
+export async function changeReminderTime(id, time12h) {
+  const mins = parseTime12h(time12h);
+  if (mins == null) throw new Error(`Invalid time: ${time12h}`);
+  const { hour, minute } = minutesToHourMinute(mins);
+
+  const result = await updateReminder(id, async (r) => {
+    const moved = withTime(r, hour, minute);
+    const notificationIds = await rescheduleReminderNotifications(moved);
+    return { ...moved, notificationIds, scheduleVersion: SCHEDULE_VERSION };
+  });
+  if (result.changed) await resetLearning(id);
+  return result;
+}
+
+// The user turned a suggestion down: forget what was learned so the same
+// suggestion isn't offered again tomorrow. Dose history is kept.
+export async function declineSuggestedTime(id) {
+  await resetLearning(id);
+}
+
+// Run once at startup. Reminders saved by older versions of the app used
+// 15 weeks of one-off notifications; replace those with weekly ones.
+export async function syncNotificationSchedules() {
+  const list = await loadReminders();
+  let changed = 0;
+  for (const r of list) {
+    if (!needsReschedule(r)) continue;
+    if (!Number.isInteger(r.hour) || !Number.isInteger(r.minute)) continue; // no usable time
+    await updateReminder(reminderId(r), async (current) => {
+      const notificationIds = await rescheduleReminderNotifications(current);
+      return { ...current, notificationIds, scheduleVersion: SCHEDULE_VERSION };
+    });
+    changed += 1;
   }
-
-  list[idx] = reminder;
-  await AsyncStorage.setItem("reminders", JSON.stringify(list));
-
-  return {
-    reminders: list,
-    changed: true,
-    toggledOff: false,
-    reward,
-    suggested,
-    offset,
-  };
+  return changed;
 }
