@@ -1,146 +1,114 @@
 import "react-native-gesture-handler";
-import React, { useEffect } from "react";
-import { View, TouchableOpacity, Platform } from "react-native";
-import { NavigationContainer } from "@react-navigation/native";
+import React, { useEffect, useState } from "react";
+import { NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { Ionicons, Feather, MaterialIcons } from "@expo/vector-icons";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { useFonts } from "expo-font";
+import { Fredoka_600SemiBold, Fredoka_700Bold } from "@expo-google-fonts/fredoka";
+import {
+  Nunito_400Regular,
+  Nunito_600SemiBold,
+  Nunito_700Bold,
+  Nunito_800ExtraBold,
+} from "@expo-google-fonts/nunito";
+import { LeckerliOne_400Regular } from "@expo-google-fonts/leckerli-one";
 import {
   initNotifications,
-  registerNotificationTapListener,
+  registerNotificationResponseHandler,
 } from "./src/services/NotificationService";
+import { markTaken, syncNotificationSchedules } from "./src/services/ReminderService";
+import { loadProfile } from "./src/storage/profile";
+import { colors } from "./src/ui/theme";
+import TabBar from "./src/ui/TabBar";
 
-// my pages
-import Dashboard from "./src/pages/Dashboard";
-import AddSchedule from "./src/pages/AddSchedule";
-import ChatbotScreen from "./src/pages/chatbot";
-import OCRScreen from "./src/pages/OCR";
-import PharmacyScreen from "./src/pages/Pharmacy";
-
-const Camera = OCRScreen;
-const Chat = ChatbotScreen;
-const Pharmacy = PharmacyScreen;
+import Welcome from "./src/pages/Welcome";
+import Today from "./src/pages/Today";
+import Rhythm from "./src/pages/Rhythm";
+import Nearby from "./src/pages/Nearby";
+import Scanner from "./src/pages/Scanner";
+import ScanResult from "./src/pages/ScanResult";
+import Ask from "./src/pages/Ask";
+import AddMedication from "./src/pages/AddMedication";
 
 const Tab = createBottomTabNavigator();
+const Stack = createNativeStackNavigator();
 
-const COLORS = {
-  bar: "#0D315B",
-  icon: "#FFFFFF",
-  iconInactive: "rgba(255,255,255,0.75)",
-  fab: "#0D315B",
-  fabBorder: "#143D70",
+const navTheme = {
+  ...DefaultTheme,
+  colors: { ...DefaultTheme.colors, background: colors.background, primary: colors.blue },
 };
 
-function CenterButton({ children, onPress }) {
+function Tabs() {
   return (
-    <TouchableOpacity
-      activeOpacity={0.9}
-      onPress={onPress}
-      style={{
-        top: -22,
-        justifyContent: "center",
-        alignItems: "center",
-        shadowColor: "#000",
-        shadowOpacity: 0.25,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 6,
-      }}
-    >
-      <View
-        style={{
-          width: 64,
-          height: 64,
-          borderRadius: 32,
-          backgroundColor: COLORS.fab,
-          borderWidth: 2,
-          borderColor: COLORS.fabBorder,
-          justifyContent: "center",
-          alignItems: "center",
-        }}
-      >
-        {children}
-      </View>
-    </TouchableOpacity>
+    <Tab.Navigator tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, animation: "shift" }}>
+      <Tab.Screen name="Today" component={Today} />
+      <Tab.Screen name="Rhythm" component={Rhythm} />
+      <Tab.Screen name="Nearby" component={Nearby} />
+    </Tab.Navigator>
   );
 }
 
 export default function App() {
-  useEffect(() => {
-    (async () => {
-      const ok = await initNotifications();
-      console.log("Allows Notifications?", ok);
-    })();
+  const [fontsLoaded, fontError] = useFonts({
+    Fredoka_600SemiBold,
+    Fredoka_700Bold,
+    Nunito_400Regular,
+    Nunito_600SemiBold,
+    Nunito_700Bold,
+    Nunito_800ExtraBold,
+    LeckerliOne_400Regular,
+  });
+  const [profile, setProfile] = useState(null);
 
-    const sub = registerNotificationTapListener();
-    return () => {
-      sub?.remove();
-    };
+  useEffect(() => {
+    loadProfile().then(setProfile);
   }, []);
+
+  useEffect(() => {
+    if (!profile?.onboarded) return;
+    (async () => {
+      try {
+        const allowed = await initNotifications();
+        if (allowed) await syncNotificationSchedules();
+      } catch (e) {
+        console.warn("Notification setup failed:", e);
+      }
+    })();
+  }, [profile?.onboarded]);
+
+  useEffect(() => {
+    const sub = registerNotificationResponseHandler(markTaken);
+    return () => sub?.remove();
+  }, []);
+
+  // Hold the splash screen until the typefaces and profile are ready.
+  if ((!fontsLoaded && !fontError) || !profile) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <NavigationContainer>
-        <Tab.Navigator
-          screenOptions={({ route }) => ({
-            headerShown: false,
-            tabBarShowLabel: false,
-            tabBarStyle: {
-              position: "absolute",
-              height: 60,
-              borderRadius: 40,
-              marginHorizontal: 8,
-              marginBottom: Platform.OS === "android" ? 45 : 20,
-              backgroundColor: COLORS.bar,
-              borderTopWidth: 0,
-              paddingHorizontal: 14,
-              paddingBottom: Platform.OS === "android" ? 10 : 18,
-            },
-            tabBarItemStyle: { paddingVertical: 6 },
-            tabBarIcon: ({ focused }) => {
-              const color = focused ? COLORS.icon : COLORS.iconInactive;
-              switch (route.name) {
-                case "Home":
-                  return (
-                    <Ionicons name="home-outline" size={26} color={color} />
-                  );
-                case "Camera":
-                  return <Feather name="camera" size={24} color={color} />;
-                case "Add":
-                  return <Feather name="plus" size={30} color={COLORS.icon} />;
-                case "Chat":
-                  return (
-                    <Ionicons
-                      name="chatbubble-ellipses-outline"
-                      size={24}
-                      color={color}
-                    />
-                  );
-                case "Pharmacy":
-                  return <Feather name="map-pin" size={24} color={color} />;
-                default:
-                  return null;
-              }
-            },
-          })}
-        >
-          <Tab.Screen name="Home" component={Dashboard} />
-          <Tab.Screen name="Camera" component={Camera} />
-          <Tab.Screen
-            name="Add"
-            component={AddSchedule}
-            options={{
-              tabBarButton: (props) => (
-                <CenterButton {...props}>
-                  <Feather name="plus" size={30} color={COLORS.icon} />
-                </CenterButton>
-              ),
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <NavigationContainer theme={navTheme}>
+          <Stack.Navigator
+            initialRouteName={profile.onboarded ? "Tabs" : "Welcome"}
+            screenOptions={{
+              headerShown: false,
+              animation: "slide_from_right",
+              contentStyle: { backgroundColor: colors.background },
             }}
-          />
-          <Tab.Screen name="Chat" component={Chat} />
-          <Tab.Screen name="Pharmacy" component={Pharmacy} />
-        </Tab.Navigator>
-      </NavigationContainer>
+          >
+            <Stack.Screen name="Welcome" component={Welcome} options={{ animation: "fade" }} />
+            <Stack.Screen name="Tabs" component={Tabs} options={{ animation: "fade" }} />
+            <Stack.Screen name="Scan" component={Scanner} options={{ animation: "slide_from_bottom" }} />
+            <Stack.Screen name="ScanResult" component={ScanResult} />
+            <Stack.Screen name="Ask" component={Ask} />
+            <Stack.Screen name="Add" component={AddMedication} />
+          </Stack.Navigator>
+        </NavigationContainer>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

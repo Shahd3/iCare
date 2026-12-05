@@ -1,0 +1,29 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="248" height="248" viewBox="0 0 248 248" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Logo / App icon" filter="url(#filter0_d_0_35)">
+<g clip-path="url(#clip0_0_35)">
+<path id="Vector" d="M160.4 22H87.6C61.3112 22 40 43.3112 40 69.6V142.4C40 168.689 61.3112 190 87.6 190H160.4C186.689 190 208 168.689 208 142.4V69.6C208 43.3112 186.689 22 160.4 22Z" fill="url(#paint0_linear_0_35)"/>
+<path id="Vector_2" d="M124 152.2C124 152.2 75 122.8 75 87.8C75 71.7 86.9 59.8 102.3 59.8C112.1 59.8 119.52 64.84 124 72.4C128.48 64.84 135.9 59.8 145.7 59.8C161.1 59.8 173 71.7 173 87.8C173 122.8 124 152.2 124 152.2Z" fill="#F4EEDD"/>
+<path id="Vector_3" d="M124 101.8V82.2" stroke-width="8.4" stroke-linecap="round" stroke="#3E6788"/>
+<path id="Vector_4" d="M124 101.8L139.4 110.2" stroke-width="8.4" stroke-linecap="round" stroke="#3E6788"/>
+<path id="Vector_5" d="M124 108.8C127.866 108.8 131 105.666 131 101.8C131 97.934 127.866 94.8 124 94.8C120.134 94.8 117 97.934 117 101.8C117 105.666 120.134 108.8 124 108.8Z" fill="#F2CE78"/>
+</g>
+</g>
+<defs>
+<filter id="filter0_d_0_35" x="0" y="0" width="248" height="248" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="18"/>
+<feGaussianBlur stdDeviation="20"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0.2 0 0 0 0 0.35 0 0 0 0 0.5 0 0 0 0.28 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_35"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_35" result="shape"/>
+</filter>
+<linearGradient id="paint0_linear_0_35" x1="40" y1="22" x2="208" y2="190" gradientUnits="userSpaceOnUse">
+<stop stop-color="#6690B0"/>
+<stop offset="1" stop-color="#3E6788"/>
+</linearGradient>
+<clipPath id="clip0_0_35">
+<rect width="168" height="168" fill="white" transform="translate(40 22)"/>
+</clipPath>
+</defs>
+</svg>
