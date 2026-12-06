@@ -7,6 +7,8 @@
 **Your gentle medication companion.**
 Reminders that learn your routine, a medicine label scanner, and friendly answers when you need them.
 
+<sub>Capstone project · BSc Software Engineering · Al Ain University</sub>
+
 ![Expo SDK 54](https://img.shields.io/badge/Expo-SDK%2054-1D3348?logo=expo&logoColor=white)
 ![React Native](https://img.shields.io/badge/React%20Native-4F7B9C?logo=react&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-7DB096?logo=fastapi&logoColor=white)
@@ -34,6 +36,22 @@ Reminders that learn your routine, a medicine label scanner, and friendly answer
 | 💬 | **Ask iCare** | A symptom guide in a chat (educational only, not a diagnosis). |
 
 **Built with:** Expo / React Native app · FastAPI backend · a YOLO brand detector for the scanner · a small bandit model for time suggestions · a symptom classifier for Ask iCare. The UI follows a custom Figma design (Care Blue, Cream and Butter, Fredoka + Nunito).
+
+## How the reminders learn
+
+Most reminder apps fire at a fixed time. iCare watches when you actually take
+each dose and suggests moving the reminder to match your routine:
+
+1. Every reminder starts at the time you chose.
+2. Each time you mark a dose as taken, iCare records how early or late it was
+   (in 10-minute steps, up to 12 hours either way).
+3. Doses taken close to a given offset strengthen it; ones far away count less.
+4. After at least 5 doses, if one offset clearly beats your current time,
+   the Rhythm screen suggests the change.
+5. Nothing moves until you accept it.
+
+It runs entirely on the phone (`src/RL/bandit.js`, a small bandit model in
+plain JavaScript), with no cloud and no ML framework.
 
 ## Run it
 
@@ -193,138 +211,14 @@ All optional, as environment variables:
 iCare is a student project. The symptom guide's results are not a diagnosis, and openFDA
 labels are US labels that may not match medicines sold elsewhere. Always
 check with a pharmacist or doctor.
-**AI‑Powered Prescription Reminder Mobile Application**
 
-A smart, offline‑first mobile app that helps users take their medication on time. iCare goes beyond fixed alarms by learning from user behavior and suggesting better reminder times using lightweight reinforcement learning.
+## Academic information
 
----
+iCare was built as a final-year **capstone project** for the **BSc in Software
+Engineering** at **Al Ain University** (2025).
 
-## Overview
-
-Most reminder apps fire alerts at static times. Real life isn’t static.
-
-iCare adapts. It observes when users actually take their medication and gradually adjusts reminder timing to better match their routine. The result is higher adherence with zero manual tweaking.
-
-Developed as a **final year capstone project** for the **BSc in Software Engineering** at **Al Ain University**.
-
----
-
-## Core Features
-
-### Medication Reminders
-
-* Create reminders with medication name, type, dosage, days, and time
-* Fully offline storage
-* Simple flow designed for non‑technical users
-
-### Adaptive Reminder Intelligence
-
-* Lightweight reinforcement learning (Q‑learning inspired bandit)
-* Learns preferred time offsets (early / late)
-* Improves suggestions over time based on real intake behavior
-* No cloud, no heavy ML frameworks
-
-### Intake Tracking
-
-* Mark medication as taken
-* Daily intake history stored locally
-* Intake timing used as feedback for learning
-
-### Dashboard
-
-* Clear separation of today’s reminders
-* Time‑based grouping
-* Swipe‑to‑delete support
-
----
-
-## How the Learning Logic Works
-
-1. Each reminder starts with a base time
-2. Small offsets are tested (±15–30 minutes)
-3. If a user consistently takes medication closer to an offset, it receives a higher reward
-4. Over time, the system suggests a better reminder time
-5. The user always stays in control
-
-Learning logic is implemented locally in `bandit.js` using an epsilon‑greedy strategy.
-
----
-
-## Tech Stack
-
-**Mobile**
-
-* React Native
-* Expo
-* React Navigation
-
-**Storage**
-
-* AsyncStorage (offline‑first)
-
-**Logic / AI**
-
-* Reinforcement learning (bandit approach)
-* Pure JavaScript implementation
-
----
-
-## Project Structure
-
-```
-iCare/
-├── App.js
-├── src/
-│   ├── pages/
-│   │   ├── Dashboard.js
-│   │   └── AddSchedule.js
-│   └── lib/
-│       └── bandit.js
-├── assets/
-```
-
----
-
-## Installation
-
-```bash
-git clone https://github.com/Shahd3/iCare.git
-cd iCare
-npm install
-npx expo start
-```
-
-Requires Node.js and Expo CLI.
-
----
-
-## Scope
-
-* Mobile application only
-* Single user (patient‑focused)
-* No doctor or caregiver roles
-* Fully offline
-* Designed for future extensions (OCR, chatbot, voice input)
-
----
-
-## Academic Information
-
-**University:** Al Ain University
-**Degree:** BSc in Software Engineering
-**Course:** Capstone Project
-**Year:** 2025
-
-### Team
-
-* Abrar Hamdi
-* Mohammed Tariq
-* Shahd Alamoodi
-* Umama Binte Sayed
-
+**Team:** Abrar Hamdi · Mohammed Tariq · Shahd Alamoodi · Umama Binte Sayed<br>
 **Supervisor:** Dr. Yazeed Ghadi
-
----
 
 ## License
 
