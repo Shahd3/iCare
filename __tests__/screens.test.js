@@ -165,22 +165,125 @@ describe("Nearby", () => {
 });
 
 describe("Ask iCare", () => {
-  it("finds a symptom by typing, sends it and shows the result", async () => {
-    fetch
-      .mockReturnValueOnce(json({ symptoms: [{ token: "cough", label: "Cough" }, { token: "headache", label: "Headache" }] }))
-      .mockReturnValueOnce(json({ top: [{ label: "Common Cold", prob: 0.8 }], low_confidence: false }));
+  const ANSWER = {
+    answer: "The label says to take metformin with meals.",
+    answerable: true,
+    sources: [
+      {
+        id: "metformin/dosage_and_administration/0",
+        drug: "metformin",
+        brand_names: ["Glucophage"],
+        section: "Dosage and administration",
+        text: "Starting dose: 500 mg orally twice a day, with meals.",
+      },
+    ],
+    disclaimer: "General information, not medical advice.",
+    model: "openai/gpt-oss-120b",
+  };
+
+  it("suggests questions about the user's own medicines and answers with the label source", async () => {
+    await AsyncStorage.setItem(
+      "reminders",
+      JSON.stringify([{ id: "1", medName: "Glucophage", type: "Pill", dosage: "500 mg", days: EVERY_DAY, hour: 8, minute: 0 }])
+    );
+    fetch.mockReturnValueOnce(json(ANSWER));
     render(<Ask navigation={{ goBack: jest.fn() }} />);
 
-    await screen.findByText("Headache");
-    fireEvent.changeText(screen.getByLabelText("Search symptoms"), "cou");
-    expect(screen.queryByText("Headache")).toBeNull();
-    fireEvent.press(screen.getByText("Cough"));
-
+    const chip = await screen.findByLabelText("Ask: Can I take Glucophage with food?");
     await act(async () => {
-      fireEvent.press(screen.getByLabelText("Send 1 symptom"));
+      fireEvent.press(chip);
     });
-    expect(await screen.findByText("Common Cold · 80%")).toBeTruthy();
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ symptoms: ["cough"] });
+
+    expect(await screen.findByText(ANSWER.answer)).toBeTruthy();
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ question: "Can I take Glucophage with food?", history: [] });
+    expect(screen.getByText(ANSWER.disclaimer)).toBeTruthy();
+    expect(screen.queryByLabelText("Ask: Can I take Glucophage with food?")).toBeNull(); // starters hide once asked
+
+    // The source opens to show the label's own words.
+    expect(screen.queryByText(ANSWER.sources[0].text)).toBeNull();
+    fireEvent.press(screen.getByLabelText("Metformin · Dosage and administration. Show the label text"));
+    expect(screen.getByText(ANSWER.sources[0].text)).toBeTruthy();
+  });
+
+  it("sends a typed question and shows a server error as a message", async () => {
+    fetch.mockReturnValueOnce(json({ detail: "iCare's assistant is busy right now. Please try again in a minute." }, 503));
+    render(<Ask navigation={{ goBack: jest.fn() }} />);
+
+    expect(screen.getByLabelText("Send question")).toBeDisabled();
+    fireEvent.changeText(screen.getByLabelText("Ask a question"), "  Can I take Panadol at night?  ");
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("Send question"));
+    });
+
+    expect(await screen.findByText("iCare's assistant is busy right now. Please try again in a minute.")).toBeTruthy();
+    expect(screen.getByText("Can I take Panadol at night?")).toBeTruthy();
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ question: "Can I take Panadol at night?", history: [] });
+  });
+
+  it("shows the emergency notice first, without repeating it", async () => {
+    const notice = "If you or someone else has taken too much of a medicine, call your local emergency number now.";
+    fetch.mockReturnValueOnce(json({ ...ANSWER, answer: notice, answerable: false, sources: [], emergency: notice }));
+    render(<Ask navigation={{ goBack: jest.fn() }} />);
+
+    fireEvent.changeText(screen.getByLabelText("Ask a question"), "I took too many pills");
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("Send question"));
+    });
+
+    expect(await screen.findAllByText(notice)).toHaveLength(1);
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
+  it("sends the conversation so far with a follow-up question", async () => {
+    fetch.mockReturnValueOnce(json(ANSWER)).mockReturnValueOnce(json({ ...ANSWER, answer: "Twice a day, with meals." }));
+    render(<Ask navigation={{ goBack: jest.fn() }} />);
+
+    for (const q of ["Can I take Glucophage with food?", "How often do I take it?"]) {
+      fireEvent.changeText(screen.getByLabelText("Ask a question"), q);
+      await act(async () => {
+        fireEvent.press(screen.getByLabelText("Send question"));
+      });
+    }
+
+    expect(await screen.findByText("Twice a day, with meals.")).toBeTruthy();
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      question: "How often do I take it?",
+      history: [
+        { role: "user", content: "Can I take Glucophage with food?" },
+        { role: "assistant", content: ANSWER.answer },
+      ],
+    });
+  });
+});
+
+describe("Ask iCare helpers", () => {
+  const { chatHistory, isArabic, suggestedQuestions } = require("../src/pages/Ask");
+
+  it("keeps the last few said messages as chat history, without errors", () => {
+    const said = Array.from({ length: 8 }, (_, i) =>
+      i % 2 ? { from: "bot", kind: "answer", text: `a${i}` } : { from: "user", text: `q${i}` }
+    );
+    const history = chatHistory([...said, { from: "bot", kind: "error", text: "busy" }]);
+    expect(history).toHaveLength(6);
+    expect(history[0]).toEqual({ role: "user", content: "q2" });
+    expect(history[5]).toEqual({ role: "assistant", content: "a7" });
+    expect(chatHistory([{ from: "user", text: "x".repeat(2000) }])[0].content).toHaveLength(1500);
+  });
+
+  it("detects Arabic text for right-to-left layout", () => {
+    expect(isArabic("هل يمكنني تناول Panadol مع الطعام؟")).toBe(true);
+    expect(isArabic("Can I take Panadol?")).toBe(false);
+  });
+
+  it("puts the user's medicines first, without repeats, and caps the list", () => {
+    const q = suggestedQuestions(["Glucophage", "Glucophage ", "", "Lipitor", "Panadol"]);
+    expect(q).toEqual([
+      "Can I take Glucophage with food?",
+      "Can I take Glucophage at night?",
+      "Can I take Lipitor with food?",
+      "Can I take Lipitor at night?",
+    ]);
+    expect(suggestedQuestions([])).toHaveLength(3);
   });
 });
 

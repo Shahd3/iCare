@@ -9,6 +9,12 @@ numpy==1.26.4
 # Must match the version the disease model was pickled with.
 scikit-learn==1.4.2
 opencv-python-headless
+# Medication chatbot (RAG): local embedding model for searching drug labels.
+sentence-transformers
+# ...and keyword (BM25) search, combined with embeddings for hybrid retrieval.
+rank-bm25
+# Loads secrets such as GROQ_API_KEY from api/.env.
+python-dotenv
 # Label scanning. These pull in PyTorch (large download).
 ultralytics
 easyocr
