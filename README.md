@@ -33,9 +33,9 @@ Reminders that learn your routine, a medicine label scanner, and friendly answer
 | 📈 | **Your rhythm** | Learns when you actually take each medicine, shows your daily activity and streak, and offers to move a reminder to a better time. |
 | 📷 | **Label scanner** | Photograph a box: the API reads the brand name and looks up its label on openFDA. |
 | 📍 | **Nearby pharmacies** | Pharmacies around you, from OpenStreetMap. |
-| 💬 | **Ask iCare** | A symptom guide in a chat (educational only, not a diagnosis). |
+| 💬 | **Ask iCare** | A medication chatbot: ask about your medicines in English or Arabic and get answers taken from their official labels, with the source. It doesn't diagnose, and points you to emergency help when a question sounds urgent. |
 
-**Built with:** Expo / React Native app · FastAPI backend · a YOLO brand detector for the scanner · a small bandit model for time suggestions · a symptom classifier for Ask iCare. The UI follows a custom Figma design (Care Blue, Cream and Butter, Fredoka + Nunito).
+**Built with:** Expo / React Native app · FastAPI backend · a YOLO brand detector for the scanner · a small bandit model for time suggestions · retrieval over openFDA labels plus an LLM (Groq) for Ask iCare. The UI follows a custom Figma design (Care Blue, Cream and Butter, Fredoka + Nunito).
 
 ## How the reminders learn
 
@@ -66,6 +66,21 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt        # includes PyTorch for the scanner: large
 uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+```
+
+For Ask iCare, the API also needs the medicine labels and a Groq key. Build
+the label index once (it goes in `api/rag/data/`, which isn't committed):
+
+```powershell
+python -m rag.fetch_labels    # download the labels from openFDA
+python -m rag.chunking        # split them into searchable pieces
+python -m rag.embeddings      # turn the pieces into vectors
+```
+
+and put your key in `api/.env` (git-ignored):
+
+```
+GROQ_API_KEY=your-key
 ```
 
 Check it: open http://localhost:8000/health (should say `{"status":"ok"}`) and
@@ -183,9 +198,11 @@ api/
   settings.py              config from environment variables
   routers/                 HTTP endpoints
   ocr/                     brand detection and openFDA lookup
+  rag/                     Ask iCare: label download, search, answers, safety
+                           checks and evaluations (see rag/__init__.py)
   pharmacy/                OpenStreetMap lookup
   tests/                   pytest tests
-model/                     symptom model and its training script
+model/                     the old symptom model (no longer used by the app)
 ```
 
 Rules the code follows: screens don't touch storage or notifications
@@ -205,11 +222,14 @@ All optional, as environment variables:
 | `ICARE_PHARMACY_CACHE_S` | `600` | How long pharmacy results are reused |
 | `ICARE_MAX_UPLOAD_MB` | `10` | Largest photo accepted |
 | `ICARE_OCR_WEIGHTS` | `api/ocr/weights/best.pt` | Brand detector weights |
+| `GROQ_API_KEY` | none | Key for the LLM behind Ask iCare (needed for answers) |
+| `ICARE_GROQ_MODEL` | `openai/gpt-oss-120b` | Model that writes the answers |
 
 ## Medical disclaimer
 
-iCare is a student project. The symptom guide's results are not a diagnosis, and openFDA
-labels are US labels that may not match medicines sold elsewhere. Always
+iCare is a student project. Ask iCare answers from medicine labels: it is not
+a diagnosis or medical advice, and openFDA labels are US labels that may not
+match medicines sold elsewhere. Always
 check with a pharmacist or doctor.
 
 ## Academic information
