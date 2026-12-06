@@ -1,6 +1,6 @@
 """Checks for rag/chunking.py."""
 
-from rag.chunking import SECTIONS, Chunk, clean_text, label_to_chunks, split_text
+from rag.chunking import SECTIONS, Chunk, clean_text, label_to_chunks, separate_copied_sections, split_text
 
 SENTENCE = "Take this medicine with a full glass of water. "  # 47 chars
 
@@ -78,3 +78,28 @@ def test_label_to_chunks_builds_chunks_with_metadata():
 def test_label_to_chunks_skips_unlisted_and_empty_sections():
     sections = {c.section for c in label_to_chunks("metformin", LABEL)}
     assert sections == {"dosage_and_administration"}
+
+
+DO_NOT_USE = "Do not use with any other drug containing acetaminophen."
+LIVER = "Liver warning: severe liver damage may occur if adult has 3 or more alcoholic drinks every day."
+
+
+def test_copied_section_stays_only_under_its_own_title():
+    texts = {"warnings": f"{LIVER} {DO_NOT_USE} Keep out of reach of children.", "do_not_use": DO_NOT_USE}
+    assert separate_copied_sections(texts) == {
+        "warnings": f"{LIVER} Keep out of reach of children.",
+        "do_not_use": DO_NOT_USE,
+    }
+
+
+def test_near_copy_is_dropped_and_unrelated_sections_kept():
+    shared = " ".join([DO_NOT_USE] * 5)  # the near-copy check compares the first 200 characters
+    near_copy = shared + " (and a sentence the big section doesn't have)"
+    texts = {"warnings": f"{shared} {LIVER}", "do_not_use": near_copy, "storage_and_handling": "Store at 20 to 25 C (68 to 77 F)."}
+    out = separate_copied_sections(texts)
+    assert "do_not_use" not in out and out["warnings"] == texts["warnings"]
+    assert out["storage_and_handling"] == "Store at 20 to 25 C (68 to 77 F)."
+
+
+def test_big_section_left_empty_by_cutting_is_dropped():
+    assert separate_copied_sections({"warnings": DO_NOT_USE + " ", "do_not_use": DO_NOT_USE}) == {"do_not_use": DO_NOT_USE}

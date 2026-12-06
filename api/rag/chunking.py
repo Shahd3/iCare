@@ -187,20 +187,34 @@ def split_text(text: str, max_chars: int = 1000, overlap: int = 150) -> list[str
 # Decision 3: turn one label into chunks, skipping duplicated sections
 # ---------------------------------------------------------------------------
 
-def _is_contained_in_other(text: str, field: str, texts: dict[str, str]) -> bool:
-    """True when this section's text already appears inside another kept section.
+def separate_copied_sections(texts: dict[str, str]) -> dict[str, str]:
+    """Gives text that appears in two sections to the smaller, more specific one.
 
-    Some OTC labels put "Do not use / Ask a doctor / Stop use" inside
-    `warnings` and *also* as separate fields; others don't. Rather than guess
-    per label, check: if the first 200 characters of this section appear in a
-    bigger section, it's a copy and indexing it twice would only make the same
-    text show up twice in search results.
+    Many OTC "Drug Facts" labels repeat their "Do not use", "Ask a doctor" and
+    "Stop use" fields inside `warnings`, and openFDA delivers that text with
+    its line breaks and bullets gone. Kept whole, `warnings` became one run-on
+    block in which "Do not use with any other drug containing acetaminophen"
+    sat right after "liver damage may occur if adult has 3 or more alcoholic
+    drinks every day", and the answer model sometimes merged the two into
+    "should not use with alcohol" (rag.eval_answers, about 1 run in 4).
+
+    So when a section's whole text is inside a bigger section, we keep the
+    small section (its title says exactly what the text is) and cut the text
+    out of the big one. When only the start matches (a near copy), the small
+    one is dropped as before: indexing the same words twice would only make
+    them show up twice in search results.
     """
-    probe = text[:200]
-    return any(
-        other_field != field and len(other) > len(text) and probe in other
-        for other_field, other in texts.items()
-    )
+    texts = dict(texts)
+    for field in sorted(texts, key=lambda f: len(texts[f])):  # smallest first
+        text = texts[field]
+        bigger = [f for f, t in texts.items() if f != field and len(t) > len(text)]
+        holders = [f for f in bigger if text in texts[f]]
+        if holders:
+            for f in holders:
+                texts[f] = re.sub(r"\s+", " ", texts[f].replace(text, " ", 1)).strip()
+        elif any(text[:200] in texts[f] for f in bigger):
+            del texts[field]
+    return {f: t for f, t in texts.items() if len(t) >= MIN_CHARS}
 
 
 def label_to_chunks(drug: str, label: dict) -> list[Chunk]:
@@ -213,8 +227,8 @@ def label_to_chunks(drug: str, label: dict) -> list[Chunk]:
     texts = {field: clean_text(label.get(field) or []) for field in SECTIONS}
     texts = {field: t for field, t in texts.items() if len(t) >= MIN_CHARS}
 
-    # 2. drop sections that are copies of part of another section
-    texts = {f: t for f, t in texts.items() if not _is_contained_in_other(t, f, texts)}
+    # 2. text found in two sections stays only in the more specific one
+    texts = separate_copied_sections(texts)
 
     # 3. split, and attach the metadata to every piece
     chunks: list[Chunk] = []
