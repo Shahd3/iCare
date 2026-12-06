@@ -10,8 +10,14 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 API_DIR = Path(__file__).resolve().parent
 ROOT_DIR = API_DIR.parent
+
+# Secrets such as GROQ_API_KEY can live in api/.env (git-ignored) instead of
+# the system environment. Variables already set in the environment win.
+load_dotenv(API_DIR / ".env")
 
 
 def _list(name: str, default: str) -> list[str]:
@@ -42,6 +48,15 @@ class Settings:
     pharmacy_cache_s: int = int(os.getenv("ICARE_PHARMACY_CACHE_S", "600"))
     openfda_url: str = os.getenv("ICARE_OPENFDA_URL", "https://api.fda.gov/drug/label.json")
     user_agent: str = "iCare/1.0 (medication reminder app)"
+
+    # Medication chatbot (RAG). Groq's API speaks the OpenAI chat format.
+    # Free key: https://console.groq.com/keys
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
+    groq_url: str = os.getenv("ICARE_GROQ_URL", "https://api.groq.com/openai/v1/chat/completions")
+    groq_model: str = os.getenv("ICARE_GROQ_MODEL", "openai/gpt-oss-120b")
+    # Used when the main model is rate-limited (429); empty to disable.
+    groq_fallback_model: str = os.getenv("ICARE_GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+    llm_timeout_s: float = float(os.getenv("ICARE_LLM_TIMEOUT", "60"))
 
 
 settings = Settings()

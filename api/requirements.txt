@@ -13,6 +13,8 @@ opencv-python-headless
 sentence-transformers
 # ...and keyword (BM25) search, combined with embeddings for hybrid retrieval.
 rank-bm25
+# Loads secrets such as GROQ_API_KEY from api/.env.
+python-dotenv
 # Label scanning. These pull in PyTorch (large download).
 ultralytics
 easyocr
