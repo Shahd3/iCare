@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -20,6 +21,10 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_QUESTION_CHARS = 500
+# Earlier messages the app may send. Answers are longer than questions; the
+# rewriter only reads the last few (rag/rewrite.py), this just caps the request.
+MAX_HISTORY_TURNS = 20
+MAX_HISTORY_CHARS = 4000
 
 _retriever: Retriever | None = None
 _lock = threading.Lock()
@@ -41,8 +46,19 @@ def get_retriever() -> Retriever:
     return _retriever
 
 
+class Turn(BaseModel):
+    """One earlier chat message. Only user and assistant turns: a client can't
+    slip in a "system" message with instructions of its own."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=MAX_HISTORY_CHARS)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=MAX_QUESTION_CHARS)
+    # Earlier messages, oldest first, so follow-ups like "can I take it at
+    # night?" work. The server keeps no chat state: the app sends it each time.
+    history: list[Turn] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
 
 
 class Source(BaseModel):
@@ -59,6 +75,7 @@ class ChatResponse(BaseModel):
     sources: list[Source]
     disclaimer: str
     model: str | None
+    search_query: str | None  # what was searched: the rewritten question, for debugging
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -77,7 +94,8 @@ def chat(req: ChatRequest):
         ) from None
 
     try:
-        result = answer(question, retriever)
+        history = [t.model_dump() for t in req.history]
+        result = answer(question, retriever, history)
     except LLMError as e:
         log.warning("LLM unavailable: %s", e)
         raise HTTPException(
@@ -91,6 +109,7 @@ def chat(req: ChatRequest):
         sources=merge_sources(result.sources),
         disclaimer=result.disclaimer,
         model=result.model,
+        search_query=result.search_query,
     )
 
 

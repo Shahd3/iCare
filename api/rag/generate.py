@@ -29,16 +29,13 @@ Three ideas to look for in this file:
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import time
 from dataclasses import dataclass, field
 
-import requests
-
 from rag.drugs import detect_drugs
+from rag.llm import LLMError, call_llm  # LLMError re-exported for the API route
+from rag.rewrite import search_query_for
 from rag.search import Retriever, SearchResult
-from settings import settings
 
 log = logging.getLogger(__name__)
 
@@ -49,8 +46,6 @@ TOP_K = 5
 # ("what interacts with grapefruit juice?") 0.68. Below this we answer
 # "not found" without calling the LLM.
 MIN_SCORE_WITHOUT_DRUG = 0.60
-MAX_ATTEMPTS = 3
-MAX_RETRY_WAIT_S = 10.0
 
 DISCLAIMER = (
     "iCare shares general information from official drug labels. It is not medical "
@@ -129,10 +124,6 @@ ANSWER_SCHEMA = {
 }
 
 
-class LLMError(Exception):
-    """The language model could not be reached or gave an unusable reply."""
-
-
 @dataclass
 class Answer:
     text: str
@@ -140,6 +131,7 @@ class Answer:
     sources: list[SearchResult] = field(default_factory=list)  # only the cited ones
     model: str | None = None  # None when no model was called
     disclaimer: str = DISCLAIMER
+    search_query: str | None = None  # what we searched for (the rewrite, if any)
 
 
 # ---------------------------------------------------------------------------
@@ -156,11 +148,19 @@ def format_sources(results: list[SearchResult]) -> str:
     return "\n\n".join(blocks)
 
 
-def build_messages(question: str, results: list[SearchResult]) -> list[dict]:
-    """The chat messages sent to the model: rules, then sources + question."""
+def build_messages(question: str, results: list[SearchResult], standalone: str | None = None) -> list[dict]:
+    """The chat messages sent to the model: rules, then sources + question.
+
+    `standalone` is the rewritten question (step 7). The model still answers the
+    user's own words, in their language; the rewrite only tells it what "it"
+    meant, so a follow-up like "and at night?" is answered about the right drug.
+    """
+    asked = f"Question: {question}"
+    if standalone and standalone.strip().lower() != question.strip().lower():
+        asked += f"\n(In context, this means: {standalone})"
     user = (
         f"Sources:\n\n{format_sources(results)}\n\n"
-        f"Question: {question}\n\n"
+        f"{asked}\n\n"
         "Answer using only the sources above."
     )
     return [
@@ -170,100 +170,28 @@ def build_messages(question: str, results: list[SearchResult]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Talking to Groq (OpenAI-compatible chat completions API, plain HTTP)
-# ---------------------------------------------------------------------------
-
-def _retry_wait(response: requests.Response, attempt: int) -> float:
-    try:
-        wait = float(response.headers.get("retry-after", ""))
-    except ValueError:
-        wait = 2.0 * attempt
-    return max(0.0, min(wait, MAX_RETRY_WAIT_S))
-
-
-def _post(model: str, messages: list[dict]) -> requests.Response:
-    body = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.2,  # low: we want the same factual answer each time
-        # Reasoning tokens count toward this limit, so leave room beyond the answer.
-        "max_completion_tokens": 2048,
-        "reasoning_effort": "low",  # gpt-oss thinks briefly first; "low" keeps it fast
-        "include_reasoning": False,  # we only need the final answer back
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {"name": "medication_answer", "strict": True, "schema": ANSWER_SCHEMA},
-        },
-    }
-    return requests.post(
-        settings.groq_url,
-        json=body,
-        headers={
-            "Authorization": f"Bearer {settings.groq_api_key}",
-            # Groq's firewall blocks some default library user agents (403).
-            "User-Agent": settings.user_agent,
-        },
-        timeout=settings.llm_timeout_s,
-    )
-
-
-def call_llm(messages: list[dict]) -> tuple[dict, str]:
-    """Sends the messages; returns (parsed JSON reply, model that answered).
-
-    On 429 (rate limited) it waits as Groq asks and retries, then tries the
-    fallback model, which has its own separate limits.
-    """
-    if not settings.groq_api_key:
-        raise LLMError("GROQ_API_KEY is not set (put it in api/.env)")
-
-    models = [settings.groq_model]
-    if settings.groq_fallback_model and settings.groq_fallback_model != settings.groq_model:
-        models.append(settings.groq_fallback_model)
-
-    for model in models:
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            try:
-                response = _post(model, messages)
-            except requests.RequestException as e:
-                raise LLMError(f"Could not reach Groq: {e}") from None
-
-            if response.status_code == 429:
-                if attempt < MAX_ATTEMPTS:
-                    time.sleep(_retry_wait(response, attempt))
-                    continue
-                log.warning("%s is rate-limited; trying the next model", model)
-                break  # next model
-            if not response.ok:
-                try:
-                    detail = response.json()["error"]["message"]
-                except (ValueError, KeyError, TypeError):
-                    detail = response.text[:200]
-                raise LLMError(f"Groq returned {response.status_code}: {detail}")
-
-            try:
-                content = response.json()["choices"][0]["message"]["content"]
-                return json.loads(content), model
-            except (ValueError, KeyError, IndexError, TypeError):
-                raise LLMError("Groq returned a reply that isn't the expected JSON") from None
-
-    raise LLMError("All models are rate-limited right now; try again in a minute")
-
-
-# ---------------------------------------------------------------------------
 # The RAG loop
 # ---------------------------------------------------------------------------
 
-def answer(question: str, retriever: Retriever) -> Answer:
-    """Retrieves label text for the question and asks the model to answer from it."""
+def answer(question: str, retriever: Retriever, history: list[dict] | None = None) -> Answer:
+    """Retrieves label text for the question and asks the model to answer from it.
+
+    `history` is the earlier conversation, oldest first, as
+    [{"role": "user" | "assistant", "content": "..."}]. It is used to rewrite
+    follow-ups ("can I take it at night?") into a standalone search question.
+    """
     question = (question or "").strip()
-    results = retriever.search(question, k=TOP_K)
+    search_query = search_query_for(question, history)
+    results = retriever.search(search_query, k=TOP_K)
 
     # Gate: no known drug named and nothing close enough -> don't guess.
     # (max, not results[0]: after rank fusion the first result isn't always the closest)
-    if not detect_drugs(question) and (not results or max(r.score for r in results) < MIN_SCORE_WITHOUT_DRUG):
-        return Answer(text=NOT_FOUND_AR if _is_arabic(question) else NOT_FOUND, answerable=False)
+    named_drug = detect_drugs(search_query) or detect_drugs(question)
+    if not named_drug and (not results or max(r.score for r in results) < MIN_SCORE_WITHOUT_DRUG):
+        not_found = NOT_FOUND_AR if _is_arabic(question) else NOT_FOUND  # the user's language
+        return Answer(text=not_found, answerable=False, search_query=search_query)
 
-    reply, model = call_llm(build_messages(question, results))
+    reply, model = call_llm(build_messages(question, results, search_query), "medication_answer", ANSWER_SCHEMA)
 
     # Keep only citations that point at a source we actually sent.
     cited = [results[i - 1] for i in dict.fromkeys(reply["source_ids"]) if 1 <= i <= len(results)]
@@ -272,7 +200,13 @@ def answer(question: str, retriever: Retriever) -> Answer:
         # Rule 2 broken: an uncited answer can't be checked, so don't present it as grounded.
         log.warning("model answered without valid citations: %r", question)
 
-    return Answer(text=reply["answer"].strip(), answerable=answerable, sources=cited, model=model)
+    return Answer(
+        text=reply["answer"].strip(),
+        answerable=answerable,
+        sources=cited,
+        model=model,
+        search_query=search_query,
+    )
 
 
 def main() -> None:

@@ -1,13 +1,14 @@
-"""Checks for rag/generate.py, with a fake retriever and a fake Groq (no key or network)."""
-
-import dataclasses
-import json
-
-import pytest
+"""Checks for rag/generate.py, with a fake retriever and the fake Groq from conftest.py."""
 
 import rag.generate as gen
 from rag.chunking import Chunk
 from rag.search import SearchResult
+from tests.conftest import FakeGroqResponse
+
+HISTORY = [
+    {"role": "user", "content": "What is Glucophage for?"},
+    {"role": "assistant", "content": "It lowers blood sugar in type 2 diabetes."},
+]
 
 
 def _result(drug="metformin", section="Dosage and administration", text="Take with meals.", score=0.7):
@@ -15,42 +16,18 @@ def _result(drug="metformin", section="Dosage and administration", text="Take wi
     return SearchResult(chunk, score)
 
 
+def _reply(answer="Take it with meals.", source_ids=(1,), answerable=True):
+    return FakeGroqResponse(reply={"answerable": answerable, "answer": answer, "source_ids": list(source_ids)})
+
+
 class FakeRetriever:
     def __init__(self, results):
         self.results = results
+        self.queries = []
 
     def search(self, question, k=5):
+        self.queries.append(question)
         return self.results[:k]
-
-
-class FakeResponse:
-    def __init__(self, status=200, reply=None, headers=None):
-        self.status_code = status
-        self.ok = status < 400
-        self.headers = headers or {}
-        self.text = ""
-        self._reply = reply
-
-    def json(self):
-        if not self.ok:
-            return {"error": {"message": "nope"}}
-        return {"choices": [{"message": {"content": json.dumps(self._reply)}}]}
-
-
-@pytest.fixture
-def groq(monkeypatch):
-    """Replaces the HTTP call; tests queue responses and inspect the calls."""
-    monkeypatch.setattr(gen, "settings", dataclasses.replace(
-        gen.settings, groq_api_key="test-key", groq_model="big", groq_fallback_model="small"))
-    monkeypatch.setattr(gen.time, "sleep", lambda s: None)
-    state = {"responses": [], "calls": []}
-
-    def fake_post(model, messages):
-        state["calls"].append((model, messages))
-        return state["responses"].pop(0)
-
-    monkeypatch.setattr(gen, "_post", fake_post)
-    return state
 
 
 # --- prompt ------------------------------------------------------------------
@@ -66,23 +43,30 @@ def test_messages_hold_rules_then_sources_and_question():
     assert system["role"] == "system" and "ONLY the numbered sources" in system["content"]
     assert user["role"] == "user"
     assert user["content"].index("[1]") < user["content"].index("Question: Can I take it with food?")
+    assert "In context" not in user["content"]
+
+
+def test_messages_explain_a_rewritten_follow_up():
+    _, user = gen.build_messages("And at night?", [_result()], "Can I take metformin at night?")
+    assert "Question: And at night?\n(In context, this means: Can I take metformin at night?)" in user["content"]
 
 
 # --- the RAG loop ------------------------------------------------------------
 
 def test_grounded_answer_keeps_only_cited_sources(groq):
     results = [_result(text="Take with meals."), _result(text="Store at room temperature.")]
-    groq["responses"] = [FakeResponse(reply={"answerable": True, "answer": " Take it with meals. ", "source_ids": [1]})]
+    groq["answers"] = [_reply(answer=" Take it with meals. ")]
 
     a = gen.answer("Can I take metformin with food?", FakeRetriever(results))
 
     assert a.answerable and a.text == "Take it with meals."
     assert [r.chunk.text for r in a.sources] == ["Take with meals."]
     assert a.model == "big" and a.disclaimer == gen.DISCLAIMER
+    assert [schema for _, schema, _ in groq["calls"]] == ["medication_answer"]  # no rewrite needed
 
 
 def test_answer_without_valid_citation_is_not_trusted(groq):
-    groq["responses"] = [FakeResponse(reply={"answerable": True, "answer": "Yes.", "source_ids": [7]})]
+    groq["answers"] = [_reply(answer="Yes.", source_ids=[7])]
     a = gen.answer("Can I take metformin with food?", FakeRetriever([_result()]))
     assert not a.answerable and a.sources == []
 
@@ -93,28 +77,41 @@ def test_unknown_drug_with_weak_match_skips_the_llm(groq):
     assert groq["calls"] == []  # no tokens spent
 
 
-def test_rate_limit_retries_then_falls_back_to_second_model(groq):
-    ok = FakeResponse(reply={"answerable": True, "answer": "Ok.", "source_ids": [1]})
-    groq["responses"] = [FakeResponse(429)] * gen.MAX_ATTEMPTS + [ok]
-
-    a = gen.answer("metformin with food?", FakeRetriever([_result()]))
-
-    assert [m for m, _ in groq["calls"]] == ["big"] * gen.MAX_ATTEMPTS + ["small"]
-    assert a.model == "small"
-
-
-def test_api_error_raises(groq):
-    groq["responses"] = [FakeResponse(401)]
-    with pytest.raises(gen.LLMError, match="401"):
-        gen.answer("metformin with food?", FakeRetriever([_result()]))
-
-
-def test_missing_key_is_a_clear_error(monkeypatch):
-    monkeypatch.setattr(gen, "settings", dataclasses.replace(gen.settings, groq_api_key=""))
-    with pytest.raises(gen.LLMError, match="GROQ_API_KEY"):
-        gen.call_llm([])
-
-
 def test_not_found_reply_matches_the_question_language(groq):
     a = gen.answer("هل يمكنني تناول زوربيتكس في الليل؟", FakeRetriever([_result(score=0.3)]))
     assert a.text == gen.NOT_FOUND_AR
+
+
+# --- conversation (step 7) ---------------------------------------------------
+
+def test_follow_up_searches_with_the_rewritten_question(groq):
+    retriever = FakeRetriever([_result()])
+    groq["rewrites"] = ["Can I take metformin at night?"]
+    groq["answers"] = [_reply()]
+
+    a = gen.answer("Can I take it at night?", retriever, history=HISTORY)
+
+    assert retriever.queries == ["Can I take metformin at night?"]
+    assert a.search_query == "Can I take metformin at night?" and a.answerable
+    # The answer step sees the user's words plus what they meant.
+    answer_messages = groq["calls"][-1][2]
+    assert "Question: Can I take it at night?" in answer_messages[1]["content"]
+    assert "Can I take metformin at night?" in answer_messages[1]["content"]
+
+
+def test_drug_found_by_the_rewrite_passes_the_gate(groq):
+    # "it" names no drug and the match is weak, but the rewrite names metformin.
+    groq["rewrites"] = ["Can I take metformin at night?"]
+    groq["answers"] = [_reply()]
+    a = gen.answer("Can I take it at night?", FakeRetriever([_result(score=0.3)]), history=HISTORY)
+    assert a.answerable
+
+
+def test_arabic_question_is_searched_in_english(groq):
+    retriever = FakeRetriever([_result()])
+    groq["rewrites"] = ["Can I take metformin with food?"]
+    groq["answers"] = [_reply(answer="نعم، مع الوجبات.")]
+
+    gen.answer("هل يمكنني تناول الميتفورمين مع الطعام؟", retriever)
+
+    assert retriever.queries == ["Can I take metformin with food?"]

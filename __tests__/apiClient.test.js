@@ -48,6 +48,13 @@ it("posts a chat question as JSON", async () => {
   const [url, init] = fetch.mock.calls[0];
   expect(url).toMatch(/\/chat$/);
   expect(init.method).toBe("POST");
-  expect(JSON.parse(init.body)).toEqual({ question: "Can I take Glucophage with food?" });
+  expect(JSON.parse(init.body)).toEqual({ question: "Can I take Glucophage with food?", history: [] });
   expect(init.headers["Content-Type"]).toBe("application/json");
+});
+
+it("sends the earlier conversation with a chat question", async () => {
+  fetch.mockReturnValueOnce(reply(200, { answer: "Ok.", sources: [] }));
+  const history = [{ role: "user", content: "What is Glucophage for?" }, { role: "assistant", content: "Diabetes." }];
+  await api.chat("Can I take it at night?", history);
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ question: "Can I take it at night?", history });
 });

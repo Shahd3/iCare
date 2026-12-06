@@ -56,6 +56,9 @@ class Settings:
     groq_model: str = os.getenv("ICARE_GROQ_MODEL", "openai/gpt-oss-120b")
     # Used when the main model is rate-limited (429); empty to disable.
     groq_fallback_model: str = os.getenv("ICARE_GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+    # Rewrites follow-up and non-English questions for searching: a small task,
+    # so the smaller, faster model (its rate limits are separate, too).
+    groq_rewrite_model: str = os.getenv("ICARE_GROQ_REWRITE_MODEL", "openai/gpt-oss-20b")
     llm_timeout_s: float = float(os.getenv("ICARE_LLM_TIMEOUT", "60"))
 
 

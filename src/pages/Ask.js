@@ -36,6 +36,19 @@ export function isArabic(text = "") {
 }
 
 // Starter questions: about the user's own medicines first, then general ones.
+// The server keeps no chat state, so each question carries the recent
+// conversation. A few messages are enough to know what "it" means; errors are
+// left out (they aren't part of what was said).
+const HISTORY_MESSAGES = 6;
+const HISTORY_CHARS = 1500; // the server accepts up to 4000 per message
+
+export function chatHistory(messages) {
+  return messages
+    .filter((m) => m.from === "user" || m.kind === "answer")
+    .slice(-HISTORY_MESSAGES)
+    .map((m) => ({ role: m.from === "user" ? "user" : "assistant", content: (m.text || "").slice(0, HISTORY_CHARS) }));
+}
+
 export function suggestedQuestions(medNames = []) {
   const meds = [...new Set(medNames.map((n) => (n || "").trim()).filter(Boolean))].slice(0, 2);
   const mine = meds.flatMap((m) => [`Can I take ${m} with food?`, `Can I take ${m} at night?`]);
@@ -143,11 +156,12 @@ export default function AskScreen({ navigation }) {
     const question = text.trim();
     if (!question || thinking) return;
     const t = Date.now();
+    const history = chatHistory(messages); // before this question is added
     setMessages((m) => [...m, { id: `u-${t}`, from: "user", text: question }]);
     setQuery("");
     setThinking(true);
     try {
-      const data = await api.chat(question);
+      const data = await api.chat(question, history);
       setMessages((m) => [
         ...m,
         {

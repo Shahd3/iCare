@@ -58,7 +58,10 @@ const json = (value) => ({
 
 export const api = {
   // Medication assistant: { answer, answerable, sources: [{ drug, section, text, ... }], disclaimer }
-  chat: (question) => request("/chat", { method: "POST", ...json({ question }), timeoutMs: CHAT_TIMEOUT_MS }),
+  // history: earlier messages, oldest first, as [{ role: "user" | "assistant", content }],
+  // so the assistant understands follow-ups like "can I take it at night?".
+  chat: (question, history = []) =>
+    request("/chat", { method: "POST", ...json({ question, history }), timeoutMs: CHAT_TIMEOUT_MS }),
 
   scanLabel: (imageUri) => {
     const form = new FormData();

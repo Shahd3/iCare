@@ -7,5 +7,8 @@ Pipeline, one module per stage (run from the api/ folder):
     drugs           find which medicines a question names (generic, brand, Arabic)
     search          python -m rag.search "..."    hybrid retrieval: drug filter + embeddings + BM25
     eval_retrieval  python -m rag.eval_retrieval  measure how often retrieval finds the answer
+    llm             the Groq client: JSON replies, retries, model fallback
+    rewrite         turn follow-ups and Arabic questions into standalone English search questions
+    eval_conversation  python -m rag.eval_conversation  retrieval on follow-ups and Arabic, with/without rewriting
     generate        python -m rag.generate "..."  answer from the retrieved text with an LLM (Groq)
 """
