@@ -1,7 +1,7 @@
 // 03 · Scan a medication. Full-screen camera with the cream viewfinder, a
 // butter scan beam, and controls for photos, the shutter and the last scan.
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
@@ -25,6 +25,57 @@ const MODES = [
   { id: "box", label: "Box", hint: "Point at the brand name on a box or blister pack" },
   { id: "prescription", label: "Prescription", hint: "Point at the medicine name on your prescription" },
 ];
+
+// How long to wait for the return transition to report that it ended before
+// starting the camera anyway.
+export const CAMERA_START_FALLBACK_MS = 450;
+
+// Decides when the camera preview may be on screen. The preview is turned off
+// whenever the scanner loses focus and is only turned back on once the screen
+// has settled after returning (its transition ended), as a brand-new native
+// view (`session` changes). Starting it mid-transition on Android leaves the
+// preview at the size it measured while sliding in: half the screen.
+export function useCameraSession(navigation) {
+  const [live, setLive] = useState(false);
+  const [session, setSession] = useState(0);
+  const liveRef = useRef(false);
+
+  useEffect(() => {
+    let timer = null;
+    const start = () => {
+      clearTimeout(timer);
+      timer = null;
+      if (liveRef.current) return;
+      liveRef.current = true;
+      setSession((n) => n + 1);
+      setLive(true);
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      timer = null;
+      liveRef.current = false;
+      setLive(false);
+    };
+    const onFocus = () => {
+      clearTimeout(timer);
+      timer = setTimeout(start, CAMERA_START_FALLBACK_MS);
+    };
+    const subs = [
+      navigation.addListener("focus", onFocus),
+      navigation.addListener("blur", stop),
+      navigation.addListener("transitionEnd", (e) => {
+        if (!e?.data?.closing && navigation.isFocused?.() !== false) start();
+      }),
+    ];
+    if (navigation.isFocused?.()) onFocus();
+    return () => {
+      clearTimeout(timer);
+      subs.forEach((unsubscribe) => unsubscribe?.());
+    };
+  }, [navigation]);
+
+  return { live, session };
+}
 
 // The result of the last scan, so the clock button can bring it back.
 let lastScan = null;
@@ -68,6 +119,8 @@ export default function ScannerScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
+  const camera = useCameraSession(navigation);
+  const [size, setSize] = useState(null);
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef(null);
   const [scanning, setScanning] = useState(false);
@@ -116,12 +169,21 @@ export default function ScannerScreen({ navigation }) {
   const hint = MODES.find((m) => m.id === mode).hint;
 
   return (
-    <LinearGradient colors={gradients.scanner} style={styles.root}>
+    <LinearGradient
+      colors={gradients.scanner}
+      style={styles.root}
+      onLayout={(e) => {
+        const { width: w, height: h } = e.nativeEvent.layout;
+        setSize((old) => (old && old.width === w && old.height === h ? old : { width: w, height: h }));
+      }}
+    >
       {focused && <StatusBar style="light" />}
-      {focused && granted ? (
+      {focused && granted && camera.live && size ? (
         <CameraView
+          key={camera.session}
           ref={cameraRef}
-          style={StyleSheet.absoluteFill}
+          testID="scanner-camera"
+          style={[styles.camera, size]}
           facing="back"
           enableTorch={torch}
           enableZoomGesture={false}
@@ -234,6 +296,7 @@ export default function ScannerScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, overflow: "hidden" },
+  camera: { position: "absolute", top: 0, left: 0 },
   ambient: { position: "absolute", top: 154 },
   scrim: { position: "absolute", left: 0, right: 0 },
   topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 20 },
