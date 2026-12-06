@@ -220,6 +220,20 @@ describe("Ask iCare", () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ question: "Can I take Panadol at night?", history: [] });
   });
 
+  it("shows the emergency notice first, without repeating it", async () => {
+    const notice = "If you or someone else has taken too much of a medicine, call your local emergency number now.";
+    fetch.mockReturnValueOnce(json({ ...ANSWER, answer: notice, answerable: false, sources: [], emergency: notice }));
+    render(<Ask navigation={{ goBack: jest.fn() }} />);
+
+    fireEvent.changeText(screen.getByLabelText("Ask a question"), "I took too many pills");
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("Send question"));
+    });
+
+    expect(await screen.findAllByText(notice)).toHaveLength(1);
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
   it("sends the conversation so far with a follow-up question", async () => {
     fetch.mockReturnValueOnce(json(ANSWER)).mockReturnValueOnce(json({ ...ANSWER, answer: "Twice a day, with meals." }));
     render(<Ask navigation={{ goBack: jest.fn() }} />);

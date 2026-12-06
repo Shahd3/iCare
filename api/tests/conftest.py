@@ -32,18 +32,19 @@ class FakeResponse:
 class FakeGroqResponse:
     """A Groq chat-completions reply whose message content is `reply` as JSON."""
 
-    def __init__(self, status=200, reply=None, headers=None):
+    def __init__(self, status=200, reply=None, headers=None, code=None):
         self.status_code = status
         self.ok = status < 400
         self.headers = headers or {}
         self.text = ""
         self._reply = reply
+        self._code = code
 
     def json(self):
         import json
 
         if not self.ok:
-            return {"error": {"message": "nope"}}
+            return {"error": {"message": "nope", "code": self._code}}
         return {"choices": [{"message": {"content": json.dumps(self._reply)}}]}
 
 
@@ -69,7 +70,7 @@ def groq(monkeypatch):
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     state = {"answers": [], "rewrites": [], "calls": []}
 
-    def fake_post(model, messages, schema_name, schema, max_tokens):
+    def fake_post(model, messages, schema_name, schema, max_tokens, reasoning_effort="low"):
         state["calls"].append((model, schema_name, messages))
         if schema_name == "standalone_question":
             if not state["rewrites"]:

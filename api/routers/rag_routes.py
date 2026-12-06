@@ -76,6 +76,7 @@ class ChatResponse(BaseModel):
     disclaimer: str
     model: str | None
     search_query: str | None  # what was searched: the rewritten question, for debugging
+    emergency: str | None = None  # fixed emergency notice; the app shows it above the answer
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -110,6 +111,7 @@ def chat(req: ChatRequest):
         disclaimer=result.disclaimer,
         model=result.model,
         search_query=result.search_query,
+        emergency=result.emergency,
     )
 
 

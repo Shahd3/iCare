@@ -59,6 +59,9 @@ class Settings:
     # Rewrites follow-up and non-English questions for searching: a small task,
     # so the smaller, faster model (its rate limits are separate, too).
     groq_rewrite_model: str = os.getenv("ICARE_GROQ_REWRITE_MODEL", "openai/gpt-oss-20b")
+    # Grades answers in rag/eval_answers.py. A different model family from the
+    # one that writes the answers, so it doesn't favour its own style.
+    groq_judge_model: str = os.getenv("ICARE_GROQ_JUDGE_MODEL", "qwen/qwen3.8-27b")
     llm_timeout_s: float = float(os.getenv("ICARE_LLM_TIMEOUT", "60"))
 
 

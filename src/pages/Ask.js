@@ -103,10 +103,17 @@ function SourceRow({ source }) {
 }
 
 function AnswerMessage({ message }) {
-  const { text, sources, disclaimer } = message;
+  const { text, sources, disclaimer, emergency } = message;
   return (
     <>
-      <Text style={[styles.botText, isArabic(text) && styles.rtl]}>{text}</Text>
+      {!!emergency && (
+        // Fixed text from the server (rag/safety.py), shown first and announced.
+        <View style={styles.emergency} accessible accessibilityRole="alert">
+          <Icon name="info" size={15} color={colors.roseInk} />
+          <Text style={[styles.emergencyText, isArabic(emergency) && styles.rtl]}>{emergency}</Text>
+        </View>
+      )}
+      {text !== emergency && <Text style={[styles.botText, isArabic(text) && styles.rtl]}>{text}</Text>}
       {sources.length > 0 && (
         <View style={styles.goodToKnow}>
           <Text style={styles.goodTitle}>From the label</Text>
@@ -172,6 +179,7 @@ export default function AskScreen({ navigation }) {
           answerable: !!data?.answerable,
           sources: Array.isArray(data?.sources) ? data.sources : [],
           disclaimer: data?.disclaimer,
+          emergency: data?.emergency || null,
         },
       ]);
     } catch (e) {
@@ -359,6 +367,17 @@ const styles = StyleSheet.create({
   sourceTitle: { color: colors.navy },
   sourceToggle: { fontFamily: fonts.bold, fontSize: 12, lineHeight: 19, color: colors.blue },
   excerpt: { marginLeft: 13, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 18, color: colors.muted },
+  emergency: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: colors.roseSoft,
+    borderWidth: 1,
+    borderColor: colors.rose,
+  },
+  emergencyText: { flex: 1, fontFamily: fonts.bold, fontSize: 13, lineHeight: 19, color: colors.roseInk },
   disclaimer: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   disclaimerText: { flex: 1, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 15, color: colors.muted },
   quick: { paddingHorizontal: 20, gap: 8, paddingBottom: 12, alignItems: "center" },

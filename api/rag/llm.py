@@ -34,20 +34,27 @@ def _retry_wait(response: requests.Response, attempt: int) -> float:
     return max(0.0, min(wait, MAX_RETRY_WAIT_S))
 
 
-def _post(model: str, messages: list[dict], schema_name: str, schema: dict, max_tokens: int) -> requests.Response:
+def _post(
+    model: str, messages: list[dict], schema_name: str, schema: dict, max_tokens: int, reasoning_effort: str = "low"
+) -> requests.Response:
+    if reasoning_effort == "none" and model.startswith("openai/gpt-oss"):
+        reasoning_effort = "low"  # gpt-oss can't switch thinking off; "low" is its least
     body = {
         "model": model,
         "messages": messages,
         "temperature": 0.2,  # low: we want the same factual answer each time
         # Reasoning tokens count toward this limit, so leave room beyond the answer.
         "max_completion_tokens": max_tokens,
-        "reasoning_effort": "low",  # gpt-oss thinks briefly first; "low" keeps it fast
-        "include_reasoning": False,  # we only need the final answer back
+        # gpt-oss thinks briefly first; "low" keeps it fast. "none" turns thinking
+        # off (Qwen), for simple tasks or tight output-token limits.
+        "reasoning_effort": reasoning_effort,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": schema_name, "strict": True, "schema": schema},
         },
     }
+    if reasoning_effort != "none":
+        body["include_reasoning"] = False  # we only need the final answer back
     return requests.post(
         settings.groq_url,
         json=body,
@@ -66,6 +73,7 @@ def call_llm(
     schema: dict,
     models: list[str] | None = None,
     max_tokens: int = 2048,
+    reasoning_effort: str = "low",
 ) -> tuple[dict, str]:
     """Sends the messages; returns (reply parsed as JSON, model that answered).
 
@@ -83,7 +91,7 @@ def call_llm(
     for model in models:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
-                response = _post(model, messages, schema_name, schema, max_tokens)
+                response = _post(model, messages, schema_name, schema, max_tokens, reasoning_effort)
             except requests.RequestException as e:
                 raise LLMError(f"Could not reach Groq: {e}") from None
 
@@ -95,9 +103,20 @@ def call_llm(
                 break  # next model
             if not response.ok:
                 try:
-                    detail = response.json()["error"]["message"]
+                    error = response.json()["error"]
+                    detail, code = error["message"], error.get("code")
                 except (ValueError, KeyError, TypeError):
-                    detail = response.text[:200]
+                    detail, code = response.text[:200], None
+                # Groq enforces the schema exactly only on some models (gpt-oss);
+                # on others the reply is checked afterwards and can fail. A new
+                # sample usually passes, so that one error is worth retrying.
+                if code == "json_validate_failed":
+                    if attempt < MAX_ATTEMPTS:
+                        log.warning("%s returned JSON that didn't match the schema; retrying", model)
+                        continue
+                    if model != models[-1]:
+                        log.warning("%s keeps breaking the schema; trying the next model", model)
+                        break  # next model
                 raise LLMError(f"Groq returned {response.status_code}: {detail}")
 
             try:

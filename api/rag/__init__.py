@@ -10,5 +10,7 @@ Pipeline, one module per stage (run from the api/ folder):
     llm             the Groq client: JSON replies, retries, model fallback
     rewrite         turn follow-ups and Arabic questions into standalone English search questions
     eval_conversation  python -m rag.eval_conversation  retrieval on follow-ups and Arabic, with/without rewriting
+    safety          emergencies (overdose, severe reaction, self-harm) detected in code
     generate        python -m rag.generate "..."  answer from the retrieved text with an LLM (Groq)
+    eval_answers    python -m rag.eval_answers    grade the answers: code checks + an LLM judge
 """

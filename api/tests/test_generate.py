@@ -11,13 +11,16 @@ HISTORY = [
 ]
 
 
-def _result(drug="metformin", section="Dosage and administration", text="Take with meals.", score=0.7):
+def _result(drug="metformin", section="Dosage and administration",
+            text="Take with meals. Starting dose: 500 mg twice a day.", score=0.7):
     chunk = Chunk(f"{drug}/x/0", drug, ["Glucophage"], "dosage_and_administration", section, text)
     return SearchResult(chunk, score)
 
 
-def _reply(answer="Take it with meals.", source_ids=(1,), answerable=True):
-    return FakeGroqResponse(reply={"answerable": answerable, "answer": answer, "source_ids": list(source_ids)})
+def _reply(answer="Take it with meals.", evidence=((1, "Take with meals."),), answerable=True):
+    """A model reply quoting `evidence` as (source number, quote) pairs."""
+    quotes = [{"source_id": i, "quote": q} for i, q in evidence]
+    return FakeGroqResponse(reply={"answerable": answerable, "evidence": quotes, "answer": answer})
 
 
 class FakeRetriever:
@@ -66,7 +69,7 @@ def test_grounded_answer_keeps_only_cited_sources(groq):
 
 
 def test_answer_without_valid_citation_is_not_trusted(groq):
-    groq["answers"] = [_reply(answer="Yes.", source_ids=[7])]
+    groq["answers"] = [_reply(answer="Yes.", evidence=[(7, "Take with meals.")])]
     a = gen.answer("Can I take metformin with food?", FakeRetriever([_result()]))
     assert not a.answerable and a.sources == []
 
@@ -80,6 +83,22 @@ def test_unknown_drug_with_weak_match_skips_the_llm(groq):
 def test_not_found_reply_matches_the_question_language(groq):
     a = gen.answer("هل يمكنني تناول زوربيتكس في الليل؟", FakeRetriever([_result(score=0.3)]))
     assert a.text == gen.NOT_FOUND_AR
+
+
+def test_quote_check_accepts_real_quotes_only():
+    source = "Take metformin with meals. Do not crush or chew the extended-release tablets."
+    assert gen.quote_is_in("take metformin  with meals.", source)  # case and spacing don't matter
+    assert gen.quote_is_in("Take metformin with meals ... do not crush or chew", source)  # parts of it
+    assert not gen.quote_is_in("Take metformin with food.", source)  # paraphrase
+    assert not gen.quote_is_in("with meals", source)  # too short to prove anything
+
+
+def test_source_counts_only_when_its_quote_is_in_it(groq):
+    results = [_result(text="Take with meals."), _result(text="Store at room temperature.")]
+    # The model claims source 2 for a sentence that is only in source 1.
+    groq["answers"] = [_reply(evidence=[(2, "Take with meals and water.")])]
+    a = gen.answer("Can I take metformin with food?", FakeRetriever(results))
+    assert a.sources == [] and not a.answerable
 
 
 # --- conversation (step 7) ---------------------------------------------------
