@@ -14,7 +14,7 @@ import Nearby, { formatDistance, placePins, walkMinutes } from "../src/pages/Nea
 import Ask from "../src/pages/Ask";
 import AddMedication, { composeDosage } from "../src/pages/AddMedication";
 import ScanResult, { titleCase, toPoints } from "../src/pages/ScanResult";
-import { toScanResult } from "../src/pages/Scanner";
+import Scanner, { toScanResult } from "../src/pages/Scanner";
 import Welcome from "../src/pages/Welcome";
 import { loadReminders } from "../src/storage/reminders";
 import { loadProfile } from "../src/storage/profile";
@@ -26,10 +26,18 @@ jest.mock("expo-location", () => ({
   getLastKnownPositionAsync: jest.fn(async () => null),
   Accuracy: { Balanced: 3 },
 }));
-jest.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [{ granted: false }, jest.fn()],
-}));
+// Each CameraView mount gets its own id, so tests can tell a fresh preview
+// from one that stayed mounted.
+const mockCamera = { granted: false, mounts: 0 };
+jest.mock("expo-camera", () => {
+  const React = require("react");
+  const { View } = require("react-native");
+  const CameraView = React.forwardRef((props, ref) => {
+    const [id] = React.useState(() => ++mockCamera.mounts);
+    return React.createElement(View, { testID: props.testID, style: props.style, accessibilityHint: `mount-${id}` });
+  });
+  return { CameraView, useCameraPermissions: () => [{ granted: mockCamera.granted }, jest.fn()] };
+});
 jest.mock("expo-image-picker", () => ({ launchImageLibraryAsync: jest.fn() }));
 jest.mock("expo-image-manipulator", () => ({ manipulateAsync: jest.fn(), SaveFormat: { JPEG: "jpeg" } }));
 jest.mock("react-native-modal-datetime-picker", () => () => null);
@@ -388,5 +396,67 @@ describe("Welcome", () => {
     });
     await waitFor(() => expect(reset).toHaveBeenCalledWith({ index: 0, routes: [{ name: "Tabs" }] }));
     expect(await loadProfile()).toEqual({ name: "Shahd", onboarded: true });
+  });
+});
+
+describe("Scanner camera", () => {
+  const Result = ({ navigation }) => {
+    const { Text } = require("react-native");
+    return (
+      <>
+        <Text onPress={() => navigation.goBack()}>Scan again</Text>
+        <Text onPress={() => navigation.goBack()}>Back arrow</Text>
+      </>
+    );
+  };
+  const Start = ({ navigation }) => {
+    const { Text } = require("react-native");
+    return <Text onPress={() => navigation.navigate("Scan")}>Open scanner</Text>;
+  };
+
+  function renderStack() {
+    return render(
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="Start" component={Start} />
+          <Stack.Screen name="Scan" component={Scanner} />
+          <Stack.Screen name="ScanResult" component={Result} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    );
+  }
+
+  // The scanner's root reports its size, as on a 390 x 844 phone.
+  function layOut() {
+    const camera = screen.UNSAFE_root.findAll((n) => typeof n.props.onLayout === "function" && n.props.colors);
+    act(() => camera[0].props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }));
+  }
+
+  const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+
+  beforeEach(() => {
+    mockCamera.granted = true;
+    mockCamera.mounts = 0;
+  });
+  afterEach(() => {
+    mockCamera.granted = false;
+  });
+
+  it.each(["Scan again", "Back arrow"])("fills the screen with a fresh preview after %s", async (button) => {
+    renderStack();
+    fireEvent.press(screen.getByText("Open scanner"));
+    layOut();
+    const first = await screen.findByTestId("scanner-camera", {}, { timeout: 2000 });
+    expect(flat(first.props.style)).toMatchObject({ position: "absolute", top: 0, left: 0, width: 390, height: 844 });
+    const firstMount = first.props.accessibilityHint;
+
+    // Off to the result screen: the preview is switched off underneath it.
+    act(() => screen.UNSAFE_root.findByType(Scanner).props.navigation.navigate("ScanResult"));
+    await waitFor(() => expect(screen.queryByTestId("scanner-camera")).toBeNull());
+
+    fireEvent.press(screen.getByText(button));
+    const again = await screen.findByTestId("scanner-camera", {}, { timeout: 2000 });
+    expect(again.props.accessibilityHint).not.toBe(firstMount);
+    expect(flat(again.props.style)).toMatchObject({ position: "absolute", top: 0, left: 0, width: 390, height: 844 });
   });
 });
