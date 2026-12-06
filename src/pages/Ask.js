@@ -1,7 +1,7 @@
-// 05 · Ask iCare. The chat from the design, running iCare's symptom guide:
-// type to find symptoms (or browse them with +), send them, and iCare says
-// what they most often point to. A medication Q&A assistant can plug into
-// the same screen later.
+// 05 · Ask iCare. The chat from the design, running iCare's medication
+// assistant: the user types any question about a medicine (how to take it,
+// food, alcohol, other medicines...) and the server answers from official
+// drug labels, listing the label sections each answer came from.
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { api } from "../api/client";
 import { loadProfile } from "../storage/profile";
+import { loadReminders } from "../storage/reminders";
 import { displayTime, minutesTo12h } from "../lib/time";
 import { CircleButton, Icon } from "../ui/components";
 import { Rise, Tap, TypingDots } from "../ui/motion";
@@ -18,24 +19,30 @@ import { colors, fonts, gradients, shadow } from "../ui/theme";
 import LogoMark46 from "../../assets/figma/logo-mark-46.svg";
 import LogoMark30 from "../../assets/figma/logo-mark-30.svg";
 
-export function categorizeToken(token) {
-  const t = token.toLowerCase();
-  if (/(cough|throat|snee|nose|breath|dyspnea|wheeze|chest)/.test(t)) return "respiratory";
-  if (/(nausea|vomit|diarrhea|abdominal|appetite|stomach)/.test(t)) return "digestive";
-  if (/(headache|migraine|dizzi|aura|neural|vertigo|confusion)/.test(t)) return "neurological";
-  if (/(rash|itch|skin|hive|allerg|urticaria|erythema|eyes)/.test(t)) return "skin";
-  return "general";
+const MAX_QUESTION_CHARS = 500; // same limit as the server
+// Shown only if the server's reply has no disclaimer of its own.
+const DISCLAIMER = "General information from drug labels, not medical advice.";
+const DEFAULT_QUESTIONS = [
+  "Can I drink alcohol with Panadol?",
+  "Should levothyroxine be taken on an empty stomach?",
+  "Can I take ibuprofen with aspirin?",
+];
+
+// True when a text is mostly Arabic, so it can be laid out right-to-left.
+export function isArabic(text = "") {
+  const arabic = (text.match(/[؀-ۿ]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return arabic > latin;
 }
 
-const CATEGORY_LABEL = {
-  respiratory: "Respiratory",
-  general: "General",
-  digestive: "Digestive",
-  neurological: "Head & nerves",
-  skin: "Skin & allergy",
-};
+// Starter questions: about the user's own medicines first, then general ones.
+export function suggestedQuestions(medNames = []) {
+  const meds = [...new Set(medNames.map((n) => (n || "").trim()).filter(Boolean))].slice(0, 2);
+  const mine = meds.flatMap((m) => [`Can I take ${m} with food?`, `Can I take ${m} at night?`]);
+  return [...new Set([...mine, ...DEFAULT_QUESTIONS])].slice(0, 4);
+}
 
-const DISCLAIMER = "Not a substitute for your doctor or pharmacist.";
+const titleCase = (s = "") => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 function Avatar({ size }) {
   return (
@@ -59,49 +66,54 @@ function BotMessage({ children, delay = 0 }) {
   );
 }
 
-function Result({ items, low }) {
+// One label section an answer came from; tap to read the label's own words.
+function SourceRow({ source }) {
+  const [open, setOpen] = useState(false);
+  const title = `${titleCase(source.drug)} · ${source.section}`;
+  return (
+    <Tap
+      onPress={() => setOpen((o) => !o)}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={`${title}. ${open ? "Hide" : "Show"} the label text`}
+      scaleTo={0.98}
+      style={{ gap: 6 }}
+    >
+      <View style={styles.pointRow}>
+        <View style={styles.point} />
+        <Text style={[styles.pointText, styles.sourceTitle]}>{title}</Text>
+        <Text style={styles.sourceToggle}>{open ? "Hide" : "Read"}</Text>
+      </View>
+      {open && <Text style={styles.excerpt}>{source.text}</Text>}
+    </Tap>
+  );
+}
+
+function AnswerMessage({ message }) {
+  const { text, sources, disclaimer } = message;
   return (
     <>
-      <Text style={styles.botText}>
-        {items.length
-          ? low
-            ? "I'm not very sure. These symptoms most often go with:"
-            : "These symptoms most often go with:"
-          : "I couldn't match those symptoms. Try adding a few more."}
-      </Text>
-      {items.length > 0 && (
+      <Text style={[styles.botText, isArabic(text) && styles.rtl]}>{text}</Text>
+      {sources.length > 0 && (
         <View style={styles.goodToKnow}>
-          <Text style={styles.goodTitle}>Most likely</Text>
-          {items.map((it) => (
-            <View key={it.label} style={styles.pointRow}>
-              <View style={styles.point} />
-              <Text style={styles.pointText}>
-                {it.label} · {Math.round((it.prob ?? 0) * 100)}%
-              </Text>
-            </View>
+          <Text style={styles.goodTitle}>From the label</Text>
+          {sources.map((s) => (
+            <SourceRow key={s.id} source={s} />
           ))}
         </View>
       )}
       <View style={styles.disclaimer}>
         <Icon name="info" size={13} color={colors.muted} />
-        <Text style={styles.disclaimerText}>{DISCLAIMER}</Text>
+        <Text style={styles.disclaimerText}>{disclaimer || DISCLAIMER}</Text>
       </View>
     </>
   );
 }
 
-function Chip({ label, on, onPress, a11y }) {
+function Chip({ label, onPress }) {
   return (
-    <Tap
-      onPress={onPress}
-      accessibilityRole={on == null ? "button" : "checkbox"}
-      accessibilityState={on == null ? undefined : { checked: on }}
-      accessibilityLabel={a11y ?? label}
-      scaleTo={0.94}
-      style={[styles.chip, on && styles.chipOn]}
-    >
-      {on ? <Icon name="check" size={13} color={colors.white} strokeWidth={2.6} /> : null}
-      <Text style={[styles.chipText, on && { color: colors.white }]}>{label}</Text>
+    <Tap onPress={onPress} accessibilityRole="button" accessibilityLabel={`Ask: ${label}`} scaleTo={0.94} style={styles.chip}>
+      <Text style={styles.chipText}>{label}</Text>
     </Tap>
   );
 }
@@ -111,57 +123,43 @@ export default function AskScreen({ navigation }) {
   const keyboard = useAnimatedKeyboard();
   const listRef = useRef(null);
   const [name, setName] = useState("");
+  const [medNames, setMedNames] = useState([]);
   const [opened] = useState(() => new Date());
-  const [catalog, setCatalog] = useState([]);
   const [messages, setMessages] = useState([]);
-  const [selected, setSelected] = useState([]);
   const [query, setQuery] = useState("");
-  const [browsing, setBrowsing] = useState(false);
   const [thinking, setThinking] = useState(false);
 
   useEffect(() => {
     loadProfile().then((p) => setName(p.name));
-    api
-      .listSymptoms()
-      .then((data) => setCatalog((data?.symptoms || []).slice().sort((a, b) => a.label.localeCompare(b.label))))
-      .catch((e) =>
-        setMessages((m) => [...m, { id: `err-${Date.now()}`, from: "bot", kind: "error", text: e?.message || "Couldn't load symptoms." }])
-      );
+    loadReminders()
+      .then((list) => setMedNames(list.map((r) => r.medName)))
+      .catch(() => {});
   }, []);
 
-  const labelOf = useMemo(() => new Map(catalog.map((s) => [s.token, s.label])), [catalog]);
+  const suggestions = useMemo(() => suggestedQuestions(medNames), [medNames]);
+  const asked = messages.some((m) => m.from === "user");
 
-  // Chips under the chat: matches for what's typed, else a few to start with.
-  const suggestions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const pool = catalog.filter((s) => !selected.includes(s.token));
-    if (!q) return pool.slice(0, 10);
-    return pool.filter((s) => s.label.toLowerCase().includes(q)).slice(0, 12);
-  }, [catalog, query, selected]);
-
-  const groups = useMemo(() => {
-    const out = {};
-    for (const s of catalog) (out[categorizeToken(s.token)] ??= []).push(s);
-    return Object.entries(out).sort(([a], [b]) => CATEGORY_LABEL[a].localeCompare(CATEGORY_LABEL[b]));
-  }, [catalog]);
-
-  const toggle = (token) => {
-    setSelected((list) => (list.includes(token) ? list.filter((t) => t !== token) : [...list, token]));
-    setQuery("");
-  };
-
-  const send = async () => {
-    if (!selected.length || thinking) return;
-    const tokens = selected;
+  const send = async (text = query) => {
+    const question = text.trim();
+    if (!question || thinking) return;
     const t = Date.now();
-    setMessages((m) => [...m, { id: `u-${t}`, from: "user", text: tokens.map((x) => labelOf.get(x) || x).join(", ") }]);
-    setSelected([]);
-    setBrowsing(false);
+    setMessages((m) => [...m, { id: `u-${t}`, from: "user", text: question }]);
+    setQuery("");
     setThinking(true);
     try {
-      const data = await api.predict(tokens);
-      const items = Array.isArray(data?.top) ? data.top : [];
-      setMessages((m) => [...m, { id: `b-${t}`, from: "bot", kind: "result", items, low: !!data?.low_confidence }]);
+      const data = await api.chat(question);
+      setMessages((m) => [
+        ...m,
+        {
+          id: `b-${t}`,
+          from: "bot",
+          kind: "answer",
+          text: data?.answer || "Sorry, I couldn't answer that.",
+          answerable: !!data?.answerable,
+          sources: Array.isArray(data?.sources) ? data.sources : [],
+          disclaimer: data?.disclaimer,
+        },
+      ]);
     } catch (e) {
       setMessages((m) => [
         ...m,
@@ -176,7 +174,7 @@ export default function AskScreen({ navigation }) {
     paddingBottom: Math.max(keyboard.height.value, insets.bottom) + 12,
   }));
 
-  const count = selected.length;
+  const canSend = query.trim().length > 0 && !thinking;
   const openedAt = displayTime(minutesTo12h(opened.getHours() * 60 + opened.getMinutes()));
 
   return (
@@ -188,18 +186,18 @@ export default function AskScreen({ navigation }) {
           <Text style={styles.title}>Ask iCare</Text>
           <View style={styles.online}>
             <View style={styles.onlineDot} />
-            <Text style={styles.onlineText}>Symptom guide · online</Text>
+            <Text style={styles.onlineText}>Medication assistant · online</Text>
           </View>
         </View>
         <Tap
           onPress={() =>
             Alert.alert(
-              "About the symptom guide",
-              "iCare compares your symptoms with common conditions. It can't examine you or diagnose anything. If you feel very unwell, contact a doctor or emergency services."
+              "About the assistant",
+              "iCare answers from official US drug labels (openFDA) and shows which label sections it used. It doesn't know your health history and isn't medical advice. If you feel very unwell, contact a doctor or emergency services."
             )
           }
           accessibilityRole="button"
-          accessibilityLabel="About the symptom guide"
+          accessibilityLabel="About the assistant"
           style={styles.info}
         >
           <Icon name="info" size={20} color={colors.blue} />
@@ -220,21 +218,21 @@ export default function AskScreen({ navigation }) {
         </View>
         <BotMessage delay={200}>
           <Text style={styles.botText}>
-            Hi{name ? ` ${name}` : ""}! Tell me how you're feeling. Type a symptom below, or tap + to browse them, and I'll
-            tell you what it most often points to.
+            Hi{name ? ` ${name}` : ""}! Ask me how to take your medicines: with food, at night, with other medicines,
+            and more. I answer from official drug labels and show where each answer comes from.
           </Text>
         </BotMessage>
         {messages.map((m) =>
           m.from === "user" ? (
             <Rise key={m.id} distance={20} duration={400} style={styles.userRow}>
               <View style={[styles.bubble, styles.userBubble]}>
-                <Text style={[styles.botText, { color: colors.white }]}>{m.text}</Text>
+                <Text style={[styles.botText, { color: colors.white }, isArabic(m.text) && styles.rtl]}>{m.text}</Text>
               </View>
             </Rise>
           ) : (
             <BotMessage key={m.id}>
-              {m.kind === "result" ? (
-                <Result items={m.items} low={m.low} />
+              {m.kind === "answer" ? (
+                <AnswerMessage message={m} />
               ) : (
                 <Text style={[styles.botText, { color: colors.roseInk }]}>{m.text}</Text>
               )}
@@ -251,78 +249,45 @@ export default function AskScreen({ navigation }) {
         )}
       </ScrollView>
 
-      {browsing && (
-        <Rise distance={16} duration={350} style={styles.browser}>
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            {groups.map(([id, items]) => (
-              <View key={id} style={{ gap: 8, marginBottom: 12 }}>
-                <Text style={styles.groupLabel}>{CATEGORY_LABEL[id].toUpperCase()}</Text>
-                <View style={styles.wrap}>
-                  {items.map((s) => (
-                    <Chip key={s.token} label={s.label} on={selected.includes(s.token)} onPress={() => toggle(s.token)} />
-                  ))}
-                </View>
-              </View>
+      {!asked && (
+        <Rise delay={600} distance={16} duration={400}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.quick}
+          >
+            {suggestions.map((q) => (
+              <Chip key={q} label={q} onPress={() => send(q)} />
             ))}
           </ScrollView>
         </Rise>
       )}
 
-      <Rise delay={600} distance={16} duration={400}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.quick}
-        >
-          {selected.map((token) => (
-            <Chip key={token} label={labelOf.get(token) || token} on onPress={() => toggle(token)} />
-          ))}
-          {!browsing &&
-            suggestions.map((s) => (
-              <Chip key={s.token} label={s.label} on={false} onPress={() => toggle(s.token)} />
-            ))}
-          {!browsing && query.trim() && suggestions.length === 0 && (
-            <Text style={styles.noMatch}>No symptom matches "{query.trim()}"</Text>
-          )}
-        </ScrollView>
-      </Rise>
-
       <View style={[styles.composer, shadow.card]}>
-        <Tap
-          onPress={() => setBrowsing((b) => !b)}
-          accessibilityRole="button"
-          accessibilityLabel={browsing ? "Hide symptom list" : "Browse symptoms"}
-          hitSlop={8}
-        >
-          <View style={{ transform: [{ rotate: browsing ? "45deg" : "0deg" }] }}>
-            <Icon name="plus" size={22} color={colors.muted} strokeWidth={2} />
-          </View>
-        </Tap>
+        <Icon name="pill" size={22} color={colors.muted} strokeWidth={2} />
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder={count ? "Add another symptom…" : "Type a symptom, like cough…"}
+          placeholder="Ask about a medicine…"
           placeholderTextColor={colors.subtle}
-          style={styles.input}
-          accessibilityLabel="Search symptoms"
-          returnKeyType="search"
-          onSubmitEditing={() => suggestions[0] && query.trim() && toggle(suggestions[0].token)}
+          style={[styles.input, isArabic(query) && styles.rtl]}
+          accessibilityLabel="Ask a question"
+          maxLength={MAX_QUESTION_CHARS}
+          returnKeyType="send"
+          submitBehavior="submit"
+          onSubmitEditing={() => send()}
         />
         <Tap
-          onPress={send}
-          disabled={!count || thinking}
+          onPress={() => send()}
+          disabled={!canSend}
           accessibilityRole="button"
-          accessibilityLabel={count ? `Send ${count} ${count === 1 ? "symptom" : "symptoms"}` : "Pick a symptom first"}
+          accessibilityLabel="Send question"
+          accessibilityState={{ disabled: !canSend }}
           scaleTo={0.9}
-          style={[styles.send, (!count || thinking) && { opacity: 0.45 }]}
+          style={[styles.send, !canSend && { opacity: 0.45 }]}
         >
           <Icon name="send" size={20} color={colors.white} />
-          {count > 0 && (
-            <View style={styles.sendBadge}>
-              <Text style={styles.sendBadgeText}>{count}</Text>
-            </View>
-          )}
         </Tap>
       </View>
     </Animated.View>
@@ -371,24 +336,17 @@ const styles = StyleSheet.create({
   userBubble: { maxWidth: 260, backgroundColor: colors.blue, borderBottomRightRadius: 6 },
   typing: { backgroundColor: colors.white, borderRadius: 16, borderBottomLeftRadius: 6, paddingVertical: 8 },
   botText: { fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20, color: colors.navy },
-  goodToKnow: { gap: 6, padding: 12, borderRadius: 14, backgroundColor: colors.skyPale },
+  rtl: { writingDirection: "rtl", textAlign: "right" },
+  goodToKnow: { gap: 8, padding: 12, borderRadius: 14, backgroundColor: colors.skyPale },
   goodTitle: { fontFamily: fonts.heavy, fontSize: 13, color: colors.blueDeep },
   pointRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   point: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: colors.blue, marginTop: 7 },
   pointText: { flex: 1, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 19, color: colors.bodySoft },
-  disclaimer: { flexDirection: "row", alignItems: "center", gap: 6 },
-  disclaimerText: { fontFamily: fonts.semibold, fontSize: 11, color: colors.muted },
-  browser: {
-    maxHeight: 260,
-    marginHorizontal: 20,
-    marginBottom: 10,
-    padding: 14,
-    borderRadius: 24,
-    backgroundColor: colors.white,
-    ...shadow.card,
-  },
-  groupLabel: { fontFamily: fonts.heavy, fontSize: 11, letterSpacing: 0.88, color: colors.muted },
-  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  sourceTitle: { color: colors.navy },
+  sourceToggle: { fontFamily: fonts.bold, fontSize: 12, lineHeight: 19, color: colors.blue },
+  excerpt: { marginLeft: 13, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 18, color: colors.muted },
+  disclaimer: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  disclaimerText: { flex: 1, fontFamily: fonts.semibold, fontSize: 11, lineHeight: 15, color: colors.muted },
   quick: { paddingHorizontal: 20, gap: 8, paddingBottom: 12, alignItems: "center" },
   chip: {
     flexDirection: "row",
@@ -401,9 +359,7 @@ const styles = StyleSheet.create({
     borderColor: colors.sky,
     backgroundColor: colors.white,
   },
-  chipOn: { backgroundColor: colors.blue, borderColor: colors.blue },
   chipText: { fontFamily: fonts.bold, fontSize: 13, color: colors.blue },
-  noMatch: { fontFamily: fonts.semibold, fontSize: 13, color: colors.muted },
   composer: {
     marginHorizontal: 20,
     height: 58,
@@ -427,17 +383,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  sendBadge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    backgroundColor: colors.butter,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sendBadgeText: { fontFamily: fonts.heavy, fontSize: 11, color: colors.navy },
 });

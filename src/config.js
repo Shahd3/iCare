@@ -10,6 +10,9 @@ const DEFAULT_API_URL = "http://localhost:8000";
 export const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 
 export const REQUEST_TIMEOUT_MS = 20000;
+// The assistant searches the labels, then waits for the language model, which
+// may queue a few seconds when the free tier is busy.
+export const CHAT_TIMEOUT_MS = 45000;
 // Reading a label runs two models on the server, so give it longer.
 export const SCAN_TIMEOUT_MS = 60000;
 // The map servers behind the pharmacy search can be slow; the API tries a

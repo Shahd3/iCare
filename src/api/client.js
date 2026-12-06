@@ -1,7 +1,7 @@
 // Every call to the iCare backend goes through here: one base URL, one
 // timeout, and one error type the screens can show to the user.
 
-import { API_BASE_URL, PHARMACY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SCAN_TIMEOUT_MS } from "../config";
+import { API_BASE_URL, CHAT_TIMEOUT_MS, PHARMACY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SCAN_TIMEOUT_MS } from "../config";
 
 export class ApiError extends Error {
   constructor(message, { status = null, cause } = {}) {
@@ -57,9 +57,8 @@ const json = (value) => ({
 });
 
 export const api = {
-  listSymptoms: () => request("/symptoms"),
-
-  predict: (symptoms) => request("/predict", { method: "POST", ...json({ symptoms }) }),
+  // Medication assistant: { answer, answerable, sources: [{ drug, section, text, ... }], disclaimer }
+  chat: (question) => request("/chat", { method: "POST", ...json({ question }), timeoutMs: CHAT_TIMEOUT_MS }),
 
   scanLabel: (imageUri) => {
     const form = new FormData();
